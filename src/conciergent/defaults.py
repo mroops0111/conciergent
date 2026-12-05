@@ -35,6 +35,7 @@ class SurfaceDefaults(_Lenient):
     slack: SurfaceKindDefaults
     line: SurfaceKindDefaults
     discord: SurfaceKindDefaults
+    telegram: SurfaceKindDefaults
 
 
 class StoreDefaults(_Lenient):

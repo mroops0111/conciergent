@@ -12,6 +12,15 @@ discord:
     body: 請點下方按鈕完成授權，授權完成後再回到這個聊天室繼續。
     button: 授權
 
+telegram:
+  oauth:
+    header: 授權
+    body: 請點下方按鈕完成授權，授權完成後再回到這個聊天室繼續。
+    welcome_body: 歡迎！請點下方按鈕完成授權，授權後即可開始對話。
+    button: 授權
+  interaction:
+    expired: 這個按鈕已失效，請重新提問。
+
 slack:
   oauth:
     notification: 請完成授權以繼續使用。
