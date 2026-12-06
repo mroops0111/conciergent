@@ -1,5 +1,4 @@
 from conciergent.surfaces.telegram.surface import (
-    SuggestionCallbacks,
     TelegramChatSlot,
     TelegramMessenger,
     TelegramOAuthBridge,
@@ -9,7 +8,6 @@ from conciergent.surfaces.telegram.webhook import TelegramUpdateDispatcher, Tele
 
 
 __all__ = [
-    'SuggestionCallbacks',
     'TelegramChatSlot',
     'TelegramMessenger',
     'TelegramOAuthBridge',

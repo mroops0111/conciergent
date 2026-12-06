@@ -1,4 +1,9 @@
-from conciergent.reply import Card, Fact, Link, Section, Suggestion
+import pydantic
+import pytest
+
+from conciergent import i18n
+from conciergent.i18n.lang import Lang
+from conciergent.reply import Card, Carousel, Fact, Link, Section, Suggestion
 from conciergent.surfaces.telegram import render
 
 
@@ -63,13 +68,40 @@ def test_a_card_without_buttons_has_no_keyboard():
     assert render.inline_keyboard(Card(header='H', sections=[Section(text='t')]), scope='open') is None
 
 
-def test_callback_data_fits_telegrams_cap_even_for_a_long_non_latin_prompt():
-    prompt = '請顯示' * 13 + '嗎'  # 40 characters, 120 bytes in UTF-8
+def test_callback_data_carries_the_prompt_itself():
+    data = render.suggestion_callback_data('exclusive', 'Show a: b')
 
-    data = render.suggestion_callback_data('exclusive', prompt)
+    assert render.parse_suggestion_callback(data) == ('exclusive', 'Show a: b')
 
-    assert len(data.encode()) <= render.CALLBACK_DATA_MAX
-    assert render.parse_suggestion_callback(data) == ('exclusive', render.suggestion_key(prompt))
+
+def test_the_longest_prompt_telegrams_suggestion_allows_fits_the_callback_cap():
+    prompt = '顯' * (render.SUGGESTION_PROMPT_MAX_BYTES // 3)
+
+    suggestion = render.TelegramSuggestion(label='Pick', prompt=prompt)
+
+    assert len(render.suggestion_callback_data('exclusive', suggestion.prompt).encode()) <= render.CALLBACK_DATA_MAX
+
+
+def test_telegrams_suggestion_refuses_a_prompt_its_button_cannot_carry():
+    with pytest.raises(pydantic.ValidationError, match='bytes in UTF-8'):
+        render.TelegramSuggestion(label='Pick', prompt='顯' * (render.SUGGESTION_PROMPT_MAX_BYTES // 3 + 1))
+
+
+@pytest.mark.parametrize('lang', [None, *Lang])
+def test_the_confirmation_choices_fit_a_button(lang: Lang | None):
+    # The runner builds the approval card itself, so its prompts never pass through the narrowed suggestion.
+    for key in ('approval.confirm', 'approval.cancel'):
+        render.TelegramSuggestion(label='x', prompt=i18n.t(key, lang))
+
+
+def test_telegram_rebuilds_the_card_and_carousel_around_its_suggestion():
+    card = render.REPLY_COMPONENTS.resolve(Card)
+    carousel = render.REPLY_COMPONENTS.resolve(Carousel)
+
+    assert issubclass(card, Card)
+    assert issubclass(carousel, Carousel)
+    assert card.model_fields['suggestions'].annotation == list[render.TelegramSuggestion]
+    assert carousel.model_fields['fallback'].annotation is card
 
 
 def test_other_callback_data_is_not_a_suggestion():

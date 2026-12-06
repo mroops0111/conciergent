@@ -6,7 +6,7 @@ from conciergent.reply import ReplySurface
 from conciergent.surfaces.discord.surface import DiscordMessenger, DiscordReplySurface
 from conciergent.surfaces.line.surface import LineReplySurface, ReplyTokenSlot
 from conciergent.surfaces.slack.surface import SlackMessenger, SlackReplySurface
-from conciergent.surfaces.telegram.surface import SuggestionCallbacks, TelegramChatSlot, TelegramReplySurface
+from conciergent.surfaces.telegram.surface import TelegramChatSlot, TelegramReplySurface
 
 
 @pytest.mark.parametrize(
@@ -15,9 +15,7 @@ from conciergent.surfaces.telegram.surface import SuggestionCallbacks, TelegramC
         lambda color: SlackReplySurface(typing.cast(SlackMessenger, None), channel='C1', brand_color=color),
         lambda color: LineReplySurface(typing.cast(ReplyTokenSlot, None), brand_color=color),
         lambda color: DiscordReplySurface(typing.cast(DiscordMessenger, None), channel_id='1', brand_color=color),
-        lambda color: TelegramReplySurface(
-            typing.cast(TelegramChatSlot, None), typing.cast(SuggestionCallbacks, None), brand_color=color
-        ),
+        lambda color: TelegramReplySurface(typing.cast(TelegramChatSlot, None), brand_color=color),
     ],
     ids=['slack', 'line', 'discord', 'telegram'],
 )

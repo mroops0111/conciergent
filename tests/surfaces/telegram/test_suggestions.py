@@ -70,14 +70,6 @@ async def test_a_carousel_sends_each_option_as_its_own_card(harness: TelegramHar
     assert {scope for scope, _ in scopes} == {'exclusive'}
 
 
-async def test_an_expired_suggestion_answers_the_tap_and_runs_nothing(harness: TelegramHarness):
-    await harness.post(callback_update(render.suggestion_callback_data('open', 'never stashed')))
-
-    assert harness.agent.inputs == []
-    [answer] = harness.sent('answerCallbackQuery')
-    assert answer.payload['text'] == i18n.t('telegram.interaction.expired', None)
-
-
 async def test_a_foreign_callback_is_answered_silently(harness: TelegramHarness):
     await harness.post(callback_update('something-else'))
 

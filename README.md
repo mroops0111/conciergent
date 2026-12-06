@@ -509,6 +509,15 @@ class Surface(abc.ABC):
 
 Implement `Surface`, a `ReplySurface` to render the reply model, and (if it has per-user auth) an `OAuthBridge`, then pass an instance to the app. Slack, LINE, Discord, and Telegram are the four that ship.
 
+A platform that carries less than the reply model allows narrows the component it cannot carry, and its `ReplySurface` hands it over as `reply_components`. Every component holding it is rebuilt around it, so the limit lands in the agent's output schema, and a reply that breaks it goes back to the agent to write again. Telegram does this for a suggestion's prompt, which its button payload caps at 64 bytes.
+
+```python
+TelegramSuggestion = narrowed(Suggestion, prompt=Narrow(utf8_max_bytes(59), note='It must fit in 59 bytes of UTF-8.'))
+
+class TelegramReplySurface(ReplySurface):
+    reply_components = ReplyComponents(TelegramSuggestion)
+```
+
 A platform that can also send a message nobody asked for implements `PushSurface` instead, which [pushes](#pushes) can then target.
 
 ```python

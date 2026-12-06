@@ -1,5 +1,4 @@
 import asyncio
-import collections.abc
 import contextlib
 import logging
 import re
@@ -10,7 +9,7 @@ import httpx
 from conciergent import i18n
 from conciergent.defaults import DEFAULTS
 from conciergent.i18n.lang import Lang
-from conciergent.reply import Card, Link, ReplySurface, Section, Suggestion
+from conciergent.reply import Card, Link, ReplySurface, Section
 from conciergent.runtime import StatefulOAuthBridge
 from conciergent.store.message import MessageStore
 from conciergent.surfaces.telegram import render
@@ -111,27 +110,6 @@ class TelegramMessenger:
         await self.call('setWebhook', {'url': url, 'secret_token': secret_token, 'allowed_updates': allowed_updates})
 
 
-class SuggestionCallbacks:
-    """Keep each suggestion's prompt where its button's callback data can find it again.
-
-    Telegram caps callback data at 64 bytes, which a 40-character prompt in a non-Latin script overflows,
-    so a button carries the prompt's key and the prompt itself waits in the message store.
-    """
-
-    def __init__(self, message_store: MessageStore, *, ttl_seconds: int) -> None:
-        self._message_store = message_store
-        self._ttl_seconds = ttl_seconds
-
-    async def remember(self, suggestions: collections.abc.Iterable[Suggestion]) -> None:
-        for suggestion in suggestions:
-            await self._message_store.remember(
-                _memo_key(render.suggestion_key(suggestion.prompt)), suggestion.prompt, ttl_seconds=self._ttl_seconds
-            )
-
-    async def recall(self, key: str) -> str | None:
-        return await self._message_store.recall(_memo_key(key))
-
-
 class CallbackQuery(typing.NamedTuple):
     """The button-tap context a turn carries when it starts from a suggestion rather than a typed message."""
 
@@ -199,10 +177,11 @@ class TelegramChatSlot:
 class TelegramReplySurface(ReplySurface):
     """Render replies as Telegram messages, HTML text with inline keyboards, in the chat the turn came from."""
 
+    reply_components = render.REPLY_COMPONENTS
+
     def __init__(
         self,
         slot: TelegramChatSlot,
-        callbacks: SuggestionCallbacks,
         *,
         callback_query: CallbackQuery | None = None,
         lang: Lang | None = None,
@@ -210,7 +189,6 @@ class TelegramReplySurface(ReplySurface):
         reply_to_message_id: int | None = None,
     ) -> None:
         self._slot = slot
-        self._callbacks = callbacks
         self._callback_query = callback_query
         self._lang = lang
         self._brand_color = brand_color
@@ -242,7 +220,6 @@ class TelegramReplySurface(ReplySurface):
 
     @typing.override
     async def send_card(self, card: Card, *, destructive: bool = False) -> None:
-        await self._callbacks.remember(card.suggestions)
         scope: render.Scope = 'exclusive' if destructive else 'open'
         for message in render.card_messages(card, scope=scope, destructive=destructive):
             await self._slot.send(message)
@@ -251,7 +228,6 @@ class TelegramReplySurface(ReplySurface):
     async def send_carousel(self, cards: list[Card]) -> None:
         # Telegram has no card carousel, so each option goes out as its own card, one pick consuming its buttons.
         for card in cards:
-            await self._callbacks.remember(card.suggestions)
             for message in render.card_messages(card, scope='exclusive'):
                 await self._slot.send(message)
 
@@ -316,10 +292,6 @@ class TelegramOAuthBridge(StatefulOAuthBridge):
         )
         for message in render.card_messages(card):
             await self._slot.send(message)
-
-
-def _memo_key(key: str) -> str:
-    return f'telegram:suggestion:{key}'
 
 
 def _without_markup(message: render.OutgoingMessage) -> render.OutgoingMessage:

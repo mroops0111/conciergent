@@ -21,7 +21,6 @@ from conciergent.surfaces.telegram.chat import (
 )
 from conciergent.surfaces.telegram.surface import (
     CallbackQuery,
-    SuggestionCallbacks,
     TelegramChatSlot,
     TelegramMessenger,
     TelegramOAuthBridge,
@@ -104,7 +103,6 @@ class TelegramUpdateDispatcher:
         self._message_store = message_store
         self._runner = runner
         self._compactor = compactor
-        self._callbacks = SuggestionCallbacks(message_store, ttl_seconds=settings.history_ttl_seconds)
         self._bot: BotIdentity | None = None
 
     async def dispatch(self, update: dict[str, typing.Any]) -> None:
@@ -139,21 +137,19 @@ class TelegramUpdateDispatcher:
             return
         parsed = render.parse_suggestion_callback(query.get('data') or '')
         chat = telegram_chat_from_callback(query, self._settings.group_chat_policy)
-        lang = _parse_lang((query.get('from') or {}).get('language_code'))
         async with self._messenger() as messenger:
-            prompt = await self._callbacks.recall(parsed[1]) if parsed is not None else None
-            if chat is None or parsed is None or prompt is None:
-                # Every tap is answered, or its button keeps spinning, and an expired one says why nothing happens.
-                text = i18n.t('telegram.interaction.expired', lang) if parsed is not None and chat is not None else None
-                await _answer_quietly(messenger, query_id, text=text)
+            if chat is None or parsed is None:
+                # Every tap is answered, or its button keeps spinning.
+                await _answer_quietly(messenger, query_id)
                 return
+            scope, prompt = parsed
             await self._run_turn(
                 chat,
                 messenger,
                 user_text=prompt,
-                lang=lang,
+                lang=_parse_lang((query.get('from') or {}).get('language_code')),
                 callback_query=CallbackQuery(
-                    id=query_id, message_id=(query.get('message') or {}).get('message_id'), scope=parsed[0]
+                    id=query_id, message_id=(query.get('message') or {}).get('message_id'), scope=scope
                 ),
             )
 
@@ -171,7 +167,6 @@ class TelegramUpdateDispatcher:
         async with TelegramChatSlot(messenger, chat.target) as slot:
             surface = TelegramReplySurface(
                 slot,
-                self._callbacks,
                 callback_query=callback_query,
                 lang=lang,
                 brand_color=self._settings.brand_color,
@@ -233,9 +228,9 @@ class TelegramUpdateDispatcher:
         return TelegramMessenger(self._settings.bot_token, timeout_seconds=self._settings.api_timeout_seconds)
 
 
-async def _answer_quietly(messenger: TelegramMessenger, query_id: str, *, text: str | None) -> None:
+async def _answer_quietly(messenger: TelegramMessenger, query_id: str) -> None:
     try:
-        await messenger.answer_callback_query(query_id, text=text)
+        await messenger.answer_callback_query(query_id)
     except Exception:
         logger.debug('Telegram callback answer failed', exc_info=True)
 

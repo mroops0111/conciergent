@@ -89,21 +89,6 @@ class MessageStore:
         recorded = await self._redis.set(f'{_PREFIX}:dedupe:{key}', '1', nx=True, ex=ttl_seconds)
         return recorded is None
 
-    async def remember(self, key: str, value: str, *, ttl_seconds: int) -> None:
-        """Keep a short value under ``key`` until it expires, for a payload a platform's button cannot carry itself.
-
-        Telegram caps a button's callback data at 64 bytes, for example, so it carries a key to the prompt instead.
-        """
-        await self._redis.set(f'{_PREFIX}:memo:{key}', value, ex=ttl_seconds)
-
-    async def recall(self, key: str) -> str | None:
-        """Return the value remembered under ``key``, or None once it has expired.
-
-        A read leaves the value in place, so a button that can be tapped again still resolves.
-        """
-        value = await self._redis.get(f'{_PREFIX}:memo:{key}')
-        return _text(value) if value is not None else None
-
     async def park_approval(
         self,
         conversation: str,

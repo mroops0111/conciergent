@@ -14,7 +14,7 @@ def _format(**overrides: typing.Any) -> CardReplyFormat:
 
 def _fill(reply_format: CardReplyFormat, output: dict[str, typing.Any]) -> Card:
     """Validate ``output`` as the agent's tool call would be, then turn it into the reply."""
-    (tool_output,) = reply_format.outputs
+    (tool_output,) = reply_format.outputs()
     reply = reply_format.to_reply(tool_output.output.model_validate(output))
     assert isinstance(reply, Card)
     return reply
@@ -24,7 +24,7 @@ def test_free_format_offers_text_a_card_and_a_carousel():
     reply_format = FreeReplyFormat()
     card = Card(header='h', sections=[Section(text='b')])
 
-    assert [getattr(output, 'name', output) for output in reply_format.outputs] == [
+    assert [getattr(output, 'name', output) for output in reply_format.outputs()] == [
         str,
         'reply_card',
         'reply_carousel',
@@ -60,7 +60,7 @@ def test_an_omitted_optional_value_drops_its_row_and_an_omitted_section_is_left_
     ],
 )
 def test_an_output_that_breaks_the_shape_goes_back_to_the_agent(output: dict[str, typing.Any]):
-    (tool_output,) = _format().outputs
+    (tool_output,) = _format().outputs()
 
     with pytest.raises(pydantic.ValidationError):
         tool_output.output.model_validate(output)
@@ -96,7 +96,7 @@ def test_a_repeated_section_adds_one_section_per_item_with_its_own_title():
 
 def test_the_output_schema_carries_the_declared_descriptions():
     sections = [{'name': 'notes', 'content': 'text', 'description': 'Anything worth a second look.'}]
-    (tool_output,) = _format(sections=sections).outputs
+    (tool_output,) = _format(sections=sections).outputs()
 
     schema = tool_output.output.model_json_schema()
 
@@ -153,7 +153,7 @@ def test_a_placeholder_pattern_sends_a_value_in_another_format_back_to_the_agent
         'date': {'description': 'The day.', 'pattern': r'^\d{1,2}/\d{1,2}$'},
     }
     reply_format = _format(subtitle='{date}', placeholders=placeholders)
-    (tool_output,) = reply_format.outputs
+    (tool_output,) = reply_format.outputs()
     card = {'store': 'Taipei', 'totals': {'facts': {'value_1': '42'}}}
 
     with pytest.raises(pydantic.ValidationError, match='should match pattern'):
@@ -164,7 +164,7 @@ def test_a_placeholder_pattern_sends_a_value_in_another_format_back_to_the_agent
 def test_a_label_carries_its_own_guidance_and_pattern():
     labels = ['Orders', {'label': 'Last order', 'description': 'The time, as HH:MM.', 'pattern': r'^\d{2}:\d{2}$'}]
     reply_format = _format(sections=[{'name': 'totals', 'title': 'Totals', 'labels': labels}])
-    (tool_output,) = reply_format.outputs
+    (tool_output,) = reply_format.outputs()
     schema = tool_output.output.model_json_schema()['$defs']['TotalsFacts']['properties']['value_2']
 
     assert (

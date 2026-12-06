@@ -1,11 +1,11 @@
 import dataclasses
-import hashlib
 import html
 import re
 import typing
 
 from conciergent.defaults import DEFAULTS
 from conciergent.reply import Card, Section, Suggestion
+from conciergent.reply_components import Narrow, ReplyComponents, narrowed, utf8_max_bytes
 
 
 BRAND_COLOR = DEFAULTS.surface.telegram.brand_color
@@ -34,11 +34,26 @@ MESSAGE_MAX = 4096
 CAPTION_MAX = 1024
 CALLBACK_DATA_MAX = 64
 
-# The hex digits of a prompt's digest that name it in callback_data, well inside the 64-byte cap.
-_KEY_LENGTH = 32
 _SCOPE_CODES: dict[Scope, str] = {'exclusive': 'e', 'open': 'o'}
 _SCOPES_BY_CODE: dict[str, Scope] = {code: scope for scope, code in _SCOPE_CODES.items()}
 _TAG = re.compile(r'<[^>]+>')
+
+# A suggestion's button carries its prompt after a prefix such as "sg:o:", so the prompt gets what the prefix leaves.
+SUGGESTION_PROMPT_MAX_BYTES = CALLBACK_DATA_MAX - len(f'{SUGGESTION_CALLBACK_PREFIX}:o:'.encode())
+
+# The suggestion Telegram's agent fills, its prompt capped to what a button's callback data holds.
+TelegramSuggestion = narrowed(
+    Suggestion,
+    prompt=Narrow(
+        utf8_max_bytes(SUGGESTION_PROMPT_MAX_BYTES),
+        note=(
+            f'On this platform it must also fit in {SUGGESTION_PROMPT_MAX_BYTES} bytes of UTF-8, '
+            'about 15 Chinese or Japanese characters, or about 50 Latin letters.'
+        ),
+    ),
+)
+# The reply components on Telegram, every one holding a suggestion rebuilt to hold the narrowed one.
+REPLY_COMPONENTS = ReplyComponents(TelegramSuggestion)
 
 
 @dataclasses.dataclass(frozen=True)
@@ -49,21 +64,17 @@ class OutgoingMessage:
     payload: dict[str, typing.Any]
 
 
-def suggestion_key(prompt: str) -> str:
-    """Name a suggestion's prompt by its digest, since the prompt itself may not fit in callback_data.
-
-    The key depends on the prompt alone, so rendering is pure and the same prompt is stashed only once.
-    """
-    return hashlib.sha256(prompt.encode()).hexdigest()[:_KEY_LENGTH]
-
-
 def suggestion_callback_data(scope: Scope, prompt: str) -> str:
-    return f'{SUGGESTION_CALLBACK_PREFIX}:{_SCOPE_CODES[scope]}:{suggestion_key(prompt)}'
+    """Carry the prompt itself in the button, as every surface does, which ``TelegramSuggestion`` keeps in bounds."""
+    return f'{SUGGESTION_CALLBACK_PREFIX}:{_SCOPE_CODES[scope]}:{prompt}'
 
 
 def parse_suggestion_callback(data: str) -> tuple[Scope, str] | None:
-    """Return the scope and the prompt key a suggestion's callback_data carries, or None for any other data."""
-    parts = data.split(':')
+    """Return the scope and the prompt a suggestion's callback_data carries, or None for any other data.
+
+    The prompt is last and split off with a bounded count, so a prompt that itself holds a colon survives.
+    """
+    parts = data.split(':', 2)
     if len(parts) != 3 or parts[0] != SUGGESTION_CALLBACK_PREFIX or not parts[2]:
         return None
     scope = _SCOPES_BY_CODE.get(parts[1])
