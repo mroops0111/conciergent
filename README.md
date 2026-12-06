@@ -8,7 +8,7 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-yellow.svg" alt="License: MIT"></a>
 </p>
 
-Conciergent puts your team's tools in the chat it already uses. Connect any [Model Context Protocol (MCP)](https://modelcontextprotocol.io/) server or OpenAPI spec, and it becomes a Slack, LINE, or Discord bot the whole team shares. In a direct message, each person signs in to your tools as themselves, so the bot acts only with the permissions of whoever asked. One YAML file sets it up, with no bot code to write.
+Conciergent puts your team's tools in the chat it already uses. Connect any [Model Context Protocol (MCP)](https://modelcontextprotocol.io/) server or OpenAPI spec, and it becomes a Slack, LINE, Discord, or Telegram bot the whole team shares. In a direct message, each person signs in to your tools as themselves, so the bot acts only with the permissions of whoever asked. One YAML file sets it up, with no bot code to write.
 
 Conciergent pairs with its sister project [openapi-mcp-gateway](https://github.com/mroops0111/openapi-mcp-gateway), which turns any REST API into MCP tools. Together they take one or more OpenAPI specs all the way to a chatbot your users can talk to.
 
@@ -124,6 +124,16 @@ Discord delivers direct messages over a gateway connection the bot holds open, s
 
 </details>
 
+<details>
+<summary><b>Telegram</b></summary>
+
+1. Message [@BotFather](https://t.me/BotFather), send `/newbot`, and copy the bot's **token** into `TELEGRAM_BOT_TOKEN`.
+2. Pick any webhook secret, 1 to 256 of `A-Z`, `a-z`, `0-9`, `_` and `-`, and put it in `TELEGRAM_WEBHOOK_SECRET`. Telegram echoes it on every update, so a forged one is rejected.
+
+There is no console to paste a URL into. On startup the app registers `https://{your-public-url}/telegram/webhook` with the Bot API itself, so `server.url` must be public HTTPS. Set `register_webhook: false` to call `setWebhook` yourself instead. A user's `/start` greets them and runs any pending authorization, the same as a LINE follow.
+
+</details>
+
 The MCP OAuth return (`/oauth/mcp/callback`) is registered with the MCP server automatically, so it is not something you set in a dashboard. For local development, run a tunnel (cloudflared / ngrok) in front of the port and use its URL as `{your-public-url}` and as `server.url`.
 
 ### 4. Run
@@ -197,6 +207,9 @@ The shipped default is `openai:gpt-6-luna`. Any model the provider offers works,
 | `surface.line.channel_secret` · `channel_access_token` | *(required if enabled)* | LINE Messaging API credentials. |
 | `surface.discord.enabled` | `false` | Turn the Discord surface on. |
 | `surface.discord.bot_token` | *(required if enabled)* | Discord bot token. The bot connects over the gateway, so no webhook URL is needed. |
+| `surface.telegram.enabled` | `false` | Turn the Telegram surface on. |
+| `surface.telegram.bot_token` · `webhook_secret` | *(required if enabled)* | The BotFather token, and the secret Telegram echoes on every update. |
+| `surface.telegram.register_webhook` | `true` | Register `<server.url>/telegram/webhook` with Telegram on startup. Needs `server.url` on public HTTPS. |
 | `surface.<name>.group_chats.enabled` | `false` | Answer in group chats as well as direct messages. See [Group Chats](#group-chats). |
 | `surface.<name>.group_chats.reply_trigger` | `mention` | `mention` answers only messages that mention the bot. `every_message` answers every message in a group chat. |
 | `store.messages_url` | *(required)* | Redis URL. Holds message state that expires (history, approvals, dedupe, OAuth handoff). |
@@ -220,11 +233,11 @@ The shipped default is `openai:gpt-6-luna`. Any model the provider offers works,
 
 ### Localizing Text
 
-Button labels, prompts, and greetings are not config. They live in a locale catalog, picked from each user's Slack, LINE, or Discord language. Set `locales_dir` to a directory of `{lang}.yml` files to rebrand or translate. [`examples/locales/en.yml`](examples/locales/en.yml) is the full English catalog to start from.
+Button labels, prompts, and greetings are not config. They live in a locale catalog, picked from each user's Slack, LINE, Discord, or Telegram language. Set `locales_dir` to a directory of `{lang}.yml` files to rebrand or translate. [`examples/locales/en.yml`](examples/locales/en.yml) is the full English catalog to start from.
 
 ### Group Chats
 
-Each surface can also answer in group chats, a LINE group, a Slack channel, or a Discord server channel. It is off by default, and once on the bot answers in any group chat it is added to, the same openness as its direct messages.
+Each surface can also answer in group chats, a LINE group, a Slack channel, a Discord server channel, or a Telegram group. It is off by default, and once on the bot answers in any group chat it is added to, the same openness as its direct messages.
 
 Turn group chats on per surface.
 
@@ -259,7 +272,7 @@ A group shares one conversation while every member keeps their own identity.
 - **Shared History**: everyone in the group, or in the Slack thread, shares one history. Each message reaches the agent prefixed with its speaker's name, so it can tell the members apart.
 - **Mentions**: with `reply_trigger: mention` a typed message starts a turn only when it mentions the bot, and the mention is removed before the agent sees it. Tapping a suggestion or a Confirm / Cancel button never needs a mention.
 - **Approvals**: a confirmation belongs to the member whose request parked it. Only they can confirm or cancel it, and other members' messages leave it waiting. Another member's tap on it is ignored on every surface.
-- **Addressed Replies**: a text reply to a typed message shows who it answers, as a quote on LINE, a native reply on Discord, and a mention on Slack. Cards and replies to a button tap are not marked, since LINE cannot quote from a card and a tap has no message to answer.
+- **Addressed Replies**: a text reply to a typed message shows who it answers, as a quote on LINE, a native reply on Discord and Telegram, and a mention on Slack. Cards and replies to a button tap are not marked, since LINE cannot quote from a card and a tap has no message to answer.
 - **No Authorization**: a group turn never shows an authorize link and hides the sign-out tool, since a sign-out would clear the whole group's history.
 
 </details>
@@ -290,6 +303,15 @@ Each platform needs a little more setup before the bot can read a group.
 
 - **Mention Mode**: needs no extra setup. Discord delivers a server message's content to a bot it mentions, even without the message-content intent.
 - **Every-Message Mode**: enable the privileged **Message Content Intent** on the bot in the Developer Portal. If Discord refuses it, the bot logs an error and answers mentions only, while direct messages keep working.
+
+</details>
+
+<details>
+<summary><b>Telegram</b></summary>
+
+- **Group Privacy**: a bot in privacy mode sees only replies to its own messages and commands, not mentions or chatter. Turn it off with BotFather's `/setprivacy`, or make the bot a group admin, then re-add it to the group.
+- **Mention Mode**: a message starts a turn when it mentions `@your_bot` or replies to one of the bot's messages.
+- **Forum Topics**: in a supergroup with topics, each topic is its own conversation, and the bot replies inside it.
 
 </details>
 
@@ -457,7 +479,7 @@ One trace runs from the turn through the agent's model and tool calls to the API
 
 ## The Reply Model
 
-The agent never speaks Slack, LINE, or Discord. It emits one of three shapes, and each surface renders it natively.
+The agent never speaks Slack, LINE, Discord, or Telegram. It emits one of three shapes, and each surface renders it natively.
 
 - **`str`** for plain text.
 - **`Card`** for a header with an optional subtitle, up to six sections, an optional hero image, a footnote, up to five link buttons, and up to three suggestion quick-replies. A section has an optional title, text, and either bullets or facts, which are label and value pairs such as counts and amounts.
@@ -466,6 +488,8 @@ The agent never speaks Slack, LINE, or Discord. It emits one of three shapes, an
 A suggestion is the interactive primitive. Tapping one posts its prompt back to the agent as if the user had typed it. The field descriptions on these models are the agent's structured-output schema, so the model fills them in directly.
 
 ![Conciergent reply model. One Card, with a header, a line of text, two bullets, and a button, is shown three ways. Slack renders it as an attachment with a side bar, LINE as a Flex bubble with a header band and a full-width button, and Discord as an embed with its button underneath.](docs/assets/reply.svg)
+
+Telegram has no card container, so a card goes out as HTML text with its links and suggestions as an inline keyboard, a hero image as a captioned photo, and a carousel as one card message per option.
 
 ## Extending
 
@@ -483,7 +507,16 @@ class Surface(abc.ABC):
         """Return the webhook and auxiliary routes this platform needs."""
 ```
 
-Implement `Surface`, a `ReplySurface` to render the reply model, and (if it has per-user auth) an `OAuthBridge`, then pass an instance to the app. Slack, LINE, and Discord are the three that ship.
+Implement `Surface`, a `ReplySurface` to render the reply model, and (if it has per-user auth) an `OAuthBridge`, then pass an instance to the app. Slack, LINE, Discord, and Telegram are the four that ship.
+
+A platform that carries less than the reply model allows narrows the component it cannot carry, and its `ReplySurface` hands it over as `reply_components`. Every component holding it is rebuilt around it, so the limit lands in the agent's output schema, and a reply that breaks it goes back to the agent to write again. Telegram does this for a suggestion's prompt, which its button payload caps at 64 bytes.
+
+```python
+TelegramSuggestion = narrowed(Suggestion, prompt=Narrow(utf8_max_bytes(59), note='It must fit in 59 bytes of UTF-8.'))
+
+class TelegramReplySurface(ReplySurface):
+    reply_components = ReplyComponents(TelegramSuggestion)
+```
 
 A platform that can also send a message nobody asked for implements `PushSurface` instead, which [pushes](#pushes) can then target.
 

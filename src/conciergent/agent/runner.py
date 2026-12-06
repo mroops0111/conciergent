@@ -24,6 +24,7 @@ from conciergent.chat_context import FREE_REPLY_FORMAT, ChatContext
 from conciergent.defaults import DEFAULTS
 from conciergent.i18n.lang import Lang
 from conciergent.reply import Card, ReplySurface, Section, Suggestion
+from conciergent.reply_components import DEFAULT_REPLY_COMPONENTS
 from conciergent.runtime import AuthorizationProbe, OAuthBridge, PendingApproval, SkippedReply, TurnResult
 from conciergent.store.credential import CredentialStore
 
@@ -112,7 +113,7 @@ class ChatRunner:
         self._agent: Agent[AgentDeps, typing.Any] = Agent(
             model,
             deps_type=AgentDeps,
-            output_type=[*FREE_REPLY_FORMAT.outputs, DeferredToolRequests],
+            output_type=[*FREE_REPLY_FORMAT.outputs(), DeferredToolRequests],
             instructions=(system_prompt, _BASELINE_INSTRUCTIONS),
             retries=3,
             # Opt-in features such as charts, each bringing its own tools and reply hooks.
@@ -302,7 +303,9 @@ class ChatRunner:
                 held_messages=[],
             )
         reply_format = chat_context.reply_format
-        run_output_type: OutputSpec[typing.Any] = [*reply_format.outputs, DeferredToolRequests]
+        # The platform's components carry its limits into the output schema, such as Telegram's button payload.
+        components = surface.reply_components if surface is not None else DEFAULT_REPLY_COMPONENTS
+        run_output_type: OutputSpec[typing.Any] = [*reply_format.outputs(components), DeferredToolRequests]
         if chat_context.allows_skip:
             # Only a turn that may end silently, such as a push, gets skip_reply.
             run_output_type = [*run_output_type, ToolOutput(SkippedReply, name='skip_reply')]

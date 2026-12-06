@@ -7,6 +7,7 @@ class ChatSurface(enum.StrEnum):
     slack = 'slack'
     line = 'line'
     discord = 'discord'
+    telegram = 'telegram'
 
 
 def make_principal(surface: ChatSurface | str, *parts: str) -> str:

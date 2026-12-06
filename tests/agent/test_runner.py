@@ -1,6 +1,7 @@
 import asyncio
 import collections.abc
 import datetime
+import json
 import typing
 import zoneinfo
 
@@ -29,6 +30,8 @@ from conciergent.i18n.lang import Lang
 from conciergent.reply_format import CardReplyFormat, CardShape
 from conciergent.runtime import SkippedReply, TurnResult
 from conciergent.store.credential import CredentialStore
+from conciergent.surfaces.telegram.render import SUGGESTION_PROMPT_MAX_BYTES
+from conciergent.surfaces.telegram.surface import TelegramChatSlot, TelegramReplySurface
 from tests.conftest import CHART_BASE_URL, RecordingSurface, card_shape, chart_spec, destructive_server
 
 
@@ -659,3 +662,46 @@ async def test_a_shaped_turn_offers_only_its_card_and_retries_one_that_breaks_th
     # The first header ran past 40 characters, so the agent was asked again.
     assert len(offered) == 2
     assert offered[0] == (['reply_card'], False)
+
+
+async def test_a_platforms_narrowed_component_reaches_the_schema_and_retries_a_reply_that_breaks_it():
+    schemas: list[str] = []
+    prompts = iter(['請顯示這份合約的詳細內容與目前的簽署進度', '顯示合約詳情'])
+
+    def respond(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        schemas.append(json.dumps([tool.parameters_json_schema for tool in info.output_tools], ensure_ascii=False))
+        card = {
+            'header': 'Contract',
+            'sections': [{'text': 'Pending signature'}],
+            'suggestions': [{'label': 'Details', 'prompt': next(prompts)}],
+        }
+        return ModelResponse(parts=[ToolCallPart('reply_card', card)])
+
+    agent = ChatRunner(model=FunctionModel(respond), system_prompt=_SYSTEM_PROMPT)
+    surface = TelegramReplySurface(typing.cast(TelegramChatSlot, None))
+
+    result = await agent.run(
+        'show it', principal=_PRINCIPAL, chat_context=_DIRECT, history=[], pending_approval=None, surface=surface
+    )
+
+    assert isinstance(result.output, Card)
+    assert result.output.suggestions[0].prompt == '顯示合約詳情'
+    # The first prompt ran past Telegram's button payload, so the agent was asked again.
+    assert len(schemas) == 2
+    assert f'{SUGGESTION_PROMPT_MAX_BYTES} bytes of UTF-8' in schemas[0]
+
+
+async def test_a_surface_that_narrows_nothing_offers_the_reply_model_unchanged():
+    offered: list[str] = []
+
+    def respond(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        offered.append(json.dumps([tool.parameters_json_schema for tool in info.output_tools]))
+        return ModelResponse(parts=[ToolCallPart('reply_card', {'header': 'H', 'sections': [{'text': 't'}]})])
+
+    agent = ChatRunner(model=FunctionModel(respond), system_prompt=_SYSTEM_PROMPT)
+
+    await agent.run(
+        'hi', principal=_PRINCIPAL, chat_context=_DIRECT, history=[], pending_approval=None, surface=RecordingSurface()
+    )
+
+    assert 'bytes of UTF-8' not in offered[0]

@@ -183,7 +183,7 @@ async def test_a_push_with_a_declared_shape_runs_with_its_card_format(message_st
 
     reply_format = runner.calls[0]['chat_context'].reply_format
     assert isinstance(reply_format, CardReplyFormat)
-    assert reply_format.outputs[0].name == 'reply_card'
+    assert reply_format.outputs()[0].name == 'reply_card'
 
 
 async def test_a_push_without_a_shape_lets_the_agent_pick_its_reply(message_store: MessageStore):

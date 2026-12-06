@@ -18,6 +18,7 @@ from conciergent.reply import (
     Section,
     SectionText,
 )
+from conciergent.reply_components import DEFAULT_REPLY_COMPONENTS, ReplyComponents
 
 
 _FREE_INSTRUCTIONS = (
@@ -203,8 +204,8 @@ class SectionShape(_Shape):
         """The content the section holds, which fixed labels make facts when ``content`` is left out."""
         return self.content if self.content is not None else ['facts']
 
-    def output_model(self) -> type[pydantic.BaseModel]:
-        """The model the agent fills for one instance of this section."""
+    def output_model(self, components: ReplyComponents = DEFAULT_REPLY_COMPONENTS) -> type[pydantic.BaseModel]:
+        """The model the agent fills for one instance of this section, assembled from the platform's components."""
         # One kind of content is required, while with several the agent fills any of them.
         single = len(self.kinds) == 1
         fields = _placeholder_fields({'section title': self.title}, self.placeholders)
@@ -217,7 +218,12 @@ class SectionShape(_Shape):
                 fields['facts'] = (self._labelled_facts_model(), ...)
             else:
                 fields['facts'] = (FactList, pydantic.Field(min_length=1)) if single else (FactList, [])
-        return _assembling_model(f'{_class_name(self.name)}Section', self.assemble, doc=self._guidance(), **fields)
+        return _assembling_model(
+            f'{_class_name(self.name)}Section',
+            lambda output: self.assemble(output, components),
+            doc=self._guidance(),
+            **fields,
+        )
 
     def _guidance(self) -> str:
         """Tell the agent where the section shows and what to write, since its title and order are set for it."""
@@ -255,7 +261,7 @@ class SectionShape(_Shape):
             f'{_class_name(self.name)}Facts', __doc__='One value per fixed label, in the order shown.', **fields
         )
 
-    def assemble(self, output: pydantic.BaseModel) -> Section:
+    def assemble(self, output: pydantic.BaseModel, components: ReplyComponents = DEFAULT_REPLY_COMPONENTS) -> Section:
         values = dict(output)
         title = self.title.format_map(values) if self.title else None
         facts = values.get('facts') or []
@@ -263,8 +269,11 @@ class SectionShape(_Shape):
             # Fixed labels came back as one value per label, in order, and a value left out drops its row.
             labels = self.labels or []
             pairs = zip(labels, dict(facts).values(), strict=True)
-            facts = [Fact(label=label.label, value=value) for label, value in pairs if value is not None]
-        return Section(title=title, text=values.get('text'), bullets=values.get('bullets') or [], facts=facts)
+            fact = components.resolve(Fact)
+            facts = [fact(label=label.label, value=value) for label, value in pairs if value is not None]
+        return components.resolve(Section)(
+            title=title, text=values.get('text'), bullets=values.get('bullets') or [], facts=facts
+        )
 
 
 class CardShape(_Shape):
@@ -289,11 +298,11 @@ class CardShape(_Shape):
     def _templates(self) -> dict[str, str | None]:
         return {'header': self.header, 'subtitle': self.subtitle, 'footnote': self.footnote}
 
-    def output_model(self) -> type[pydantic.BaseModel]:
-        """The model the agent fills for one card."""
+    def output_model(self, components: ReplyComponents = DEFAULT_REPLY_COMPONENTS) -> type[pydantic.BaseModel]:
+        """The model the agent fills for one card, assembled from the platform's components."""
         fields = _placeholder_fields(self._templates(), self.placeholders)
         for section in self.sections:
-            section_model = section.output_model()
+            section_model = section.output_model(components)
             if section.repeated:
                 minimum = 1 if section.required else 0
                 fields[section.name] = (
@@ -304,7 +313,9 @@ class CardShape(_Shape):
                 fields[section.name] = (section_model, ...)
             else:
                 fields[section.name] = (_optional(section_model), None)
-        return _assembling_model('ShapedCard', self.assemble, doc=self._guidance(), **fields)
+        return _assembling_model(
+            'ShapedCard', lambda output: self.assemble(output, components), doc=self._guidance(), **fields
+        )
 
     def _guidance(self) -> str:
         return (
@@ -313,14 +324,14 @@ class CardShape(_Shape):
             'so never write them into a field.'
         )
 
-    def assemble(self, output: pydantic.BaseModel) -> Card:
+    def assemble(self, output: pydantic.BaseModel, components: ReplyComponents = DEFAULT_REPLY_COMPONENTS) -> Card:
         values = dict(output)
         sections: list[Section] = []
         for section in self.sections:
             value = values[section.name]
             items = value if section.repeated else [value]
-            sections.extend(section.assemble(item) for item in items if item is not None)
-        return Card(
+            sections.extend(section.assemble(item, components) for item in items if item is not None)
+        return components.resolve(Card)(
             header=self.header.format_map(values),
             subtitle=self.subtitle.format_map(values) if self.subtitle else None,
             footnote=self.footnote.format_map(values) if self.footnote else None,
@@ -338,10 +349,12 @@ class ReplyFormat(abc.ABC):
     The chat context supplies one per turn, so the runner never branches on how a reply is shaped.
     """
 
-    @property
     @abc.abstractmethod
-    def outputs(self) -> list[typing.Any]:
-        """The output types the agent may end the turn with, as Pydantic AI output specs."""
+    def outputs(self, components: ReplyComponents = DEFAULT_REPLY_COMPONENTS) -> list[typing.Any]:
+        """The output types the agent may end the turn with, as Pydantic AI output specs.
+
+        They are built from the platform's ``components``, so a limit the platform narrowed reaches the agent.
+        """
 
     @property
     @abc.abstractmethod
@@ -356,10 +369,13 @@ class ReplyFormat(abc.ABC):
 class FreeReplyFormat(ReplyFormat):
     """The agent picks plain text, a card, or a carousel, and lays out a card itself."""
 
-    @property
     @typing.override
-    def outputs(self) -> list[typing.Any]:
-        return [str, ToolOutput(Card, name=_CARD_TOOL_NAME), ToolOutput(Carousel, name='reply_carousel')]
+    def outputs(self, components: ReplyComponents = DEFAULT_REPLY_COMPONENTS) -> list[typing.Any]:
+        return [
+            str,
+            ToolOutput(components.resolve(Card), name=_CARD_TOOL_NAME),
+            ToolOutput(components.resolve(Carousel), name='reply_carousel'),
+        ]
 
     @property
     @typing.override
@@ -379,12 +395,15 @@ class CardReplyFormat(ReplyFormat):
 
     def __init__(self, shape: CardShape) -> None:
         self._shape = shape
-        self._output = shape.output_model()
+        # One output model per platform's components, built on first use.
+        self._outputs: dict[int, type[pydantic.BaseModel]] = {}
 
-    @property
     @typing.override
-    def outputs(self) -> list[typing.Any]:
-        return [ToolOutput(self._output, name=_CARD_TOOL_NAME, description=_SHAPED_DESCRIPTION)]
+    def outputs(self, components: ReplyComponents = DEFAULT_REPLY_COMPONENTS) -> list[typing.Any]:
+        output = self._outputs.get(id(components))
+        if output is None:
+            output = self._outputs[id(components)] = self._shape.output_model(components)
+        return [ToolOutput(output, name=_CARD_TOOL_NAME, description=_SHAPED_DESCRIPTION)]
 
     @property
     @typing.override

@@ -5,6 +5,7 @@ import typing
 import pydantic
 
 from conciergent.i18n.lang import Lang
+from conciergent.reply_components import DEFAULT_REPLY_COMPONENTS, ReplyComponents
 
 
 # A bullet marker the model may write at the start of an item.
@@ -253,6 +254,11 @@ class ReplySurface(abc.ABC):
     Implementations own all platform-specific knowledge, so the runtime speaks only in terms of this interface.
     Custom presentation is achieved by overriding a surface, never by changing the agent.
     """
+
+    # The reply components this platform's agent fills.
+    # A platform that carries less than the reply model allows narrows a component here,
+    # so its limit reaches the agent's output schema instead of failing at send time.
+    reply_components: typing.ClassVar[ReplyComponents] = DEFAULT_REPLY_COMPONENTS
 
     @property
     def text_formatting_instruction(self) -> str:

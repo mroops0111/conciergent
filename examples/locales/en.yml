@@ -12,6 +12,13 @@ line:
     welcome_body: Welcome! Tap the button below to authorize, then come back to start chatting.
     button: Authorize
 
+telegram:
+  oauth:
+    header: Authorize
+    body: Tap the button below to authorize. Come back to this chat once authorization is complete.
+    welcome_body: Welcome! Tap the button below to authorize, then come back to start chatting.
+    button: Authorize
+
 slack:
   # The in-chat OAuth prompt pushed into a Slack conversation.
   oauth:
