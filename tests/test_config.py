@@ -267,7 +267,7 @@ def test_a_push_target_resolves_from_the_environment(
         ({'timezone': 'Asia/Nowhere'}, 'not a known IANA timezone'),
         ({'target': {'surface': 'line', 'to': ''}}, 'at least 1 character'),
         ({'target': {'surface': 'line', 'to': 'X1'}}, 'push daily-digest: .*starting with U, C, or R'),
-        ({'target': {'surface': 'teams', 'to': 'C1'}}, "Input should be 'slack', 'line' or 'discord'"),
+        ({'target': {'surface': 'whatsapp', 'to': 'C1'}}, "Input should be 'slack', 'teams', 'line' or 'discord'"),
         ({'alow_skip': True}, 'alow_skip\n  Extra inputs are not permitted'),
         ({'cron': '0 21 * * *'}, 'cron\n  Extra inputs are not permitted'),
         ({'target': {'surface': 'line', 'to': 'C1', 'too': 'C2'}}, 'too\n  Extra inputs are not permitted'),

@@ -16,6 +16,7 @@ from conciergent.surfaces.base import PushSurface, Surface
 from conciergent.surfaces.discord.app import Discord
 from conciergent.surfaces.line.app import Line
 from conciergent.surfaces.slack.app import Slack
+from conciergent.surfaces.teams.app import Teams
 
 
 _logger = logging.getLogger(__name__)
@@ -140,6 +141,42 @@ class SlackSettings(ChatSurfaceSettings):
         )
 
 
+class TeamsSettings(ChatSurfaceSettings):
+    """Microsoft Teams bot credentials, the Entra app registration behind an Azure Bot resource.
+
+    The bot answers over the Bot Connector, so an app id and a client secret are all it needs,
+    plus the tenant when the app registration is single-tenant.
+    """
+
+    surface_class = Teams
+
+    app_id: str = ''
+    app_password: str = ''
+    tenant_id: str = ''
+    # The bot's access token is sent here with every push, so only an HTTPS endpoint is accepted.
+    service_url: typing.Annotated[str, pydantic.Field(pattern=r'^https://\S+$')]
+
+    @pydantic.model_validator(mode='after')
+    def _require_credentials_when_enabled(self) -> typing.Self:
+        # The app id is the audience every inbound token is checked against,
+        # so without it nothing could tell a real activity from a forged one.
+        if self.enabled and not (self.app_id and self.app_password):
+            raise ValueError('surface.teams app_id and app_password are required when teams is enabled')
+        return self
+
+    @typing.override
+    def build(self) -> Surface:
+        return Teams(
+            app_id=self.app_id,
+            app_password=self.app_password,
+            tenant_id=self.tenant_id,
+            service_url=self.service_url,
+            brand_color=self.brand_color,
+            api_timeout_seconds=self.api_timeout_seconds,
+            group_chat_policy=self.group_chats.policy(),
+        )
+
+
 class LineSettings(ChatSurfaceSettings):
     """LINE Messaging API channel credentials, created once in the LINE developers console."""
 
@@ -197,6 +234,7 @@ class SurfaceSettings(pydantic.BaseModel):
     """The chat surfaces, each turned on by its own ``enabled`` flag, and each field named for its ``ChatSurface``."""
 
     slack: SlackSettings
+    teams: TeamsSettings
     line: LineSettings
     discord: DiscordSettings
 

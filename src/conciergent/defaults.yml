@@ -42,6 +42,25 @@ surface:
     group_chats:
       enabled: false
       reply_trigger: mention
+  teams:
+    enabled: false
+    # The bot's Microsoft Entra app registration, its application (client) id and one of its client secrets.
+    app_id: ''
+    app_password: ''
+    # The Entra tenant of a single-tenant bot, which also limits the bot to chats from that tenant.
+    # Leave it empty for a multi-tenant bot, which then answers in any tenant that installs it.
+    tenant_id: ''
+    # The Bot Connector endpoint a push is sent through, which only a sovereign cloud needs to change.
+    service_url: https://smba.trafficmanager.net/teams/
+    # Teams draws cards in its own theme, so the brand color only tints charts and the destructive color is unused.
+    brand_color: '#586af2'
+    destructive_color: '#DC3545'
+    api_timeout_seconds: 30
+    # Opt-in group chats and channels, served only when no MCP server needs a per-user authorization.
+    # reply_trigger is mention or every_message.
+    group_chats:
+      enabled: false
+      reply_trigger: mention
   line:
     enabled: false
     channel_secret: ''

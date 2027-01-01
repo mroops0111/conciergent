@@ -28,6 +28,14 @@ slack:
       title: Installation failed
       body: Something went wrong. Please try installing again.
 
+# The in-chat OAuth prompt sent into a Microsoft Teams chat.
+teams:
+  oauth:
+    header: Authorize
+    body: Select the button below to authorize. Come back to this chat once authorization is complete.
+    welcome_body: Welcome! Select the button below to authorize, then come back to start chatting.
+    button: Authorize
+
 # The browser page shown when an in-chat OAuth authorization returns.
 callback:
   completed:

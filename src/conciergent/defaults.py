@@ -33,6 +33,7 @@ class SurfaceKindDefaults(_Lenient):
 
 class SurfaceDefaults(_Lenient):
     slack: SurfaceKindDefaults
+    teams: SurfaceKindDefaults
     line: SurfaceKindDefaults
     discord: SurfaceKindDefaults
 
