@@ -89,6 +89,18 @@ class MessageStore:
         recorded = await self._redis.set(f'{_PREFIX}:dedupe:{key}', '1', nx=True, ex=ttl_seconds)
         return recorded is None
 
+    async def remember(self, key: str, value: str, *, ttl_seconds: int) -> None:
+        """Keep a short value under ``key`` until it expires, for state a surface needs between two webhook calls.
+
+        The key is the surface's own, prefixed with its name, and so is what the value means.
+        """
+        await self._redis.set(f'{_PREFIX}:memo:{key}', value, ex=ttl_seconds)
+
+    async def recall(self, key: str) -> str | None:
+        """Return the value remembered under ``key``, or None once it has expired, leaving it in place."""
+        value = await self._redis.get(f'{_PREFIX}:memo:{key}')
+        return _text(value) if value is not None else None
+
     async def park_approval(
         self,
         conversation: str,

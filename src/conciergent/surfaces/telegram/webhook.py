@@ -21,6 +21,7 @@ from conciergent.surfaces.telegram.chat import (
 )
 from conciergent.surfaces.telegram.surface import (
     CallbackQuery,
+    ChoiceGroups,
     TelegramChatSlot,
     TelegramMessenger,
     TelegramOAuthBridge,
@@ -106,6 +107,7 @@ class TelegramUpdateDispatcher:
         self._runner = runner
         self._compactor = compactor
         self._bot: BotIdentity | None = None
+        self._choices = ChoiceGroups(message_store, ttl_seconds=settings.history_ttl_seconds)
 
     async def dispatch(self, update: dict[str, typing.Any]) -> None:
         if 'message' in update:
@@ -151,7 +153,10 @@ class TelegramUpdateDispatcher:
                 user_text=prompt,
                 lang=_parse_lang((query.get('from') or {}).get('language_code')),
                 callback_query=CallbackQuery(
-                    id=query_id, message_id=(query.get('message') or {}).get('message_id'), scope=scope
+                    id=query_id,
+                    message_id=(query.get('message') or {}).get('message_id'),
+                    scope=scope,
+                    label=_tapped_label(query),
                 ),
             )
 
@@ -169,6 +174,7 @@ class TelegramUpdateDispatcher:
         async with TelegramChatSlot(messenger, chat.target) as slot:
             surface = TelegramReplySurface(
                 slot,
+                choices=self._choices,
                 callback_query=callback_query,
                 lang=lang,
                 brand_color=self._settings.brand_color,
@@ -235,6 +241,13 @@ async def _answer_quietly(messenger: TelegramMessenger, query_id: str) -> None:
         await messenger.answer_callback_query(query_id)
     except Exception:
         logger.debug('Telegram callback answer failed', exc_info=True)
+
+
+def _tapped_label(query: dict[str, typing.Any]) -> str | None:
+    # A tap carries only its callback data, so its label is read off the keyboard of the message it came from.
+    rows = ((query.get('message') or {}).get('reply_markup') or {}).get('inline_keyboard') or []
+    data = query.get('data')
+    return next((button.get('text') for row in rows for button in row if button.get('callback_data') == data), None)
 
 
 def _parse_lang(language_code: str | None) -> Lang | None:

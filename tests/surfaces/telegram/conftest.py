@@ -21,6 +21,12 @@ SECRET = 'webhook-secret'
 BOT = BotIdentity(id='999', username='ConciergeBot')
 USER_ID = 42
 GROUP_ID = -1001
+# The id the first message the bot posts in a test gets, each later one the next.
+FIRST_MESSAGE_ID = 100
+
+
+def harness_sends(calls: list['Sent']) -> list['Sent']:
+    return [call for call in calls if call.method in ('sendMessage', 'sendPhoto')]
 
 
 @dataclasses.dataclass
@@ -74,13 +80,18 @@ async def telegram_app(
                 async def __aexit__(self, *exc_info: object) -> None:
                     return None
 
-                async def send(self, target: ChatTarget, message: typing.Any) -> None:
+                async def send(self, target: ChatTarget, message: typing.Any) -> dict[str, typing.Any]:
                     if send_failures:
                         raise send_failures.pop(0)
                     payload = {'chat_id': target.chat_id, **message.payload}
                     if target.message_thread_id is not None:
                         payload['message_thread_id'] = target.message_thread_id
                     calls.append(Sent(message.method, payload))
+                    # Telegram posts the message under the next id, echoing its keyboard.
+                    posted: dict[str, typing.Any] = {'message_id': FIRST_MESSAGE_ID + len(harness_sends(calls)) - 1}
+                    if 'reply_markup' in payload:
+                        posted['reply_markup'] = payload['reply_markup']
+                    return posted
 
                 async def send_chat_action(self, target: ChatTarget, action: str = 'typing') -> None:
                     calls.append(Sent('sendChatAction', {'chat_id': target.chat_id, 'action': action}))
@@ -88,8 +99,11 @@ async def telegram_app(
                 async def answer_callback_query(self, callback_query_id: str, *, text: str | None = None) -> None:
                     calls.append(Sent('answerCallbackQuery', {'callback_query_id': callback_query_id, 'text': text}))
 
-                async def remove_inline_keyboard(self, chat_id: str, message_id: int) -> None:
-                    calls.append(Sent('editMessageReplyMarkup', {'chat_id': chat_id, 'message_id': message_id}))
+                async def set_keyboard(
+                    self, chat_id: str, message_id: int, keyboard: dict[str, typing.Any] | None
+                ) -> None:
+                    payload = {'chat_id': chat_id, 'message_id': message_id, 'reply_markup': keyboard}
+                    calls.append(Sent('editMessageReplyMarkup', payload))
 
                 async def get_me(self) -> BotIdentity:
                     calls.append(Sent('getMe', {}))
@@ -170,13 +184,18 @@ def callback_update(
     message_id: int = 20,
     chat: dict[str, typing.Any] | None = None,
     sender: dict[str, typing.Any] | None = None,
+    keyboard: dict[str, typing.Any] | None = None,
 ) -> dict[str, typing.Any]:
+    """A button tap, on a message that carried ``keyboard`` when given, as Telegram echoes it."""
+    message: dict[str, typing.Any] = {'message_id': message_id, 'chat': chat or private_chat(), 'date': 0}
+    if keyboard is not None:
+        message['reply_markup'] = keyboard
     return {
         'update_id': update_id,
         'callback_query': {
             'id': query_id,
             'from': sender or user(),
-            'message': {'message_id': message_id, 'chat': chat or private_chat(), 'date': 0},
+            'message': message,
             'chat_instance': 'ci',
             'data': data,
         },

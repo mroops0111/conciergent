@@ -243,21 +243,36 @@ def test_a_carousel_is_one_message_whose_first_pick_takes_every_option():
     ]
 
 
-def test_a_carousels_images_go_out_first_as_an_album():
+def test_a_carousel_with_images_sends_each_option_whole():
     def option(index: int, image: bool) -> Card:
         url = f'https://example.com/{index}.png' if image else None
-        return Card(header=f'O{index}', hero_image_url=url, sections=[Section(text='t')])
+        suggestions = [Suggestion(label=f'Use {index}', prompt=f'Use {index}')]
+        return Card(header=f'O{index}', hero_image_url=url, sections=[Section(text='t')], suggestions=suggestions)
 
-    album, options = render.carousel_messages([option(0, True), option(1, False), option(2, True)])
-    single, _ = render.carousel_messages([option(0, True), option(1, False)])
+    messages = render.carousel_messages([option(0, True), option(1, False)])
 
-    assert album.method == 'sendMediaGroup'
-    assert [item['media'] for item in album.payload['media']] == [
-        'https://example.com/0.png',
-        'https://example.com/2.png',
+    assert [message.method for message in messages] == ['sendPhoto', 'sendMessage']
+    assert messages[0].payload['photo'] == 'https://example.com/0.png'
+    assert all(
+        render.parse_suggestion_callback(message.payload['reply_markup']['inline_keyboard'][0][0]['callback_data'])
+        == ('exclusive', f'Use {index}')
+        for index, message in enumerate(messages)
+    )
+
+
+def test_a_carousel_takes_the_first_layout_that_fits():
+    class EveryCarousel(render.CarouselLayout):
+        def fits(self, cards: list[Card]) -> bool:
+            return True
+
+        def messages(self, cards: list[Card]) -> list[render.OutgoingMessage]:
+            return [render.OutgoingMessage('sendMessage', {'text': f'{len(cards)} options'})]
+
+    cards = [Card(header='H', sections=[Section(text='t')])]
+
+    assert render.carousel_messages(cards, layouts=(EveryCarousel(), *render.CAROUSEL_LAYOUTS)) == [
+        render.OutgoingMessage('sendMessage', {'text': '1 options'})
     ]
-    assert options.method == 'sendMessage'
-    assert single == render.OutgoingMessage('sendPhoto', {'photo': 'https://example.com/0.png', 'caption': 'O0'})
 
 
 def test_a_refused_link_button_is_written_into_the_text():

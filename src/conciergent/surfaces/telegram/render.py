@@ -1,3 +1,4 @@
+import abc
 import dataclasses
 import html
 import re
@@ -25,6 +26,8 @@ TEXT_FORMATTING_INSTRUCTION = (
 
 # The callback_data prefix tagging a suggestion button, so a tap routes back to the agent.
 SUGGESTION_CALLBACK_PREFIX = 'sg'
+# The callback_data of a button that only shows a status, such as the pick a choice ended with.
+INERT_CALLBACK_DATA = 'noop'
 
 # Whether a suggestion's buttons take many taps (open) or are consumed by the first (exclusive).
 Scope = typing.Literal['exclusive', 'open']
@@ -72,7 +75,7 @@ REPLY_COMPONENTS = ReplyComponents(TelegramSuggestion)
 class OutgoingMessage:
     """One Bot API send, the method and its payload, before the chat it goes to is filled in."""
 
-    method: typing.Literal['sendMessage', 'sendPhoto', 'sendMediaGroup']
+    method: typing.Literal['sendMessage', 'sendPhoto']
     payload: dict[str, typing.Any]
 
 
@@ -124,25 +127,72 @@ def card_messages(card: Card, *, scope: Scope = 'open', destructive: bool = Fals
     return [OutgoingMessage('sendPhoto', {'photo': card.hero_image_url}), *_text_messages(body, last=last)]
 
 
-def carousel_messages(cards: list[Card]) -> list[OutgoingMessage]:
-    """Render a carousel as one message holding every option, so the first pick takes every option's buttons away.
+class CarouselLayout(abc.ABC):
+    """One way to lay a carousel out in Telegram messages, for the carousels it fits.
 
-    Telegram has no card carousel, so the options stack in one message with one keyboard, as Discord's embeds do.
-    Their images, which one message cannot carry beside its text, go out before it as an album.
+    Telegram has no card carousel and a message carries at most one image,
+    so no single layout suits every carousel, and each says which ones it takes.
     """
-    messages: list[OutgoingMessage] = []
-    images = [card for card in cards if card.hero_image_url]
-    if len(images) == 1:
-        messages.append(OutgoingMessage('sendPhoto', {'photo': images[0].hero_image_url, 'caption': images[0].header}))
-    elif images:
-        media = [{'type': 'photo', 'media': card.hero_image_url, 'caption': card.header} for card in images]
-        messages.append(OutgoingMessage('sendMediaGroup', {'media': media}))
-    rows = [
-        row for card in cards for row in (inline_keyboard(card, scope='exclusive') or {}).get('inline_keyboard', [])
-    ]
-    body = _OPTION_SEPARATOR.join(card_html(card) for card in cards)
-    messages.extend(_text_messages(body, last={'reply_markup': {'inline_keyboard': rows}} if rows else {}))
-    return messages
+
+    @abc.abstractmethod
+    def fits(self, cards: list[Card]) -> bool:
+        """Whether this layout can show these cards without losing any of them."""
+
+    @abc.abstractmethod
+    def messages(self, cards: list[Card]) -> list[OutgoingMessage]:
+        """The messages the carousel goes out as, every option keeping its buttons beside it."""
+
+
+class OneMessageCarousel(CarouselLayout):
+    """Every option stacked in one message with one keyboard, as Slack and Discord show a carousel.
+
+    The first pick takes the whole keyboard away, so the choice ends with no state kept.
+    It fits only options without images, since a message's text cannot carry several images.
+    """
+
+    @typing.override
+    def fits(self, cards: list[Card]) -> bool:
+        return not any(card.hero_image_url for card in cards)
+
+    @typing.override
+    def messages(self, cards: list[Card]) -> list[OutgoingMessage]:
+        rows = [
+            row for card in cards for row in (inline_keyboard(card, scope='exclusive') or {}).get('inline_keyboard', [])
+        ]
+        body = _OPTION_SEPARATOR.join(card_html(card) for card in cards)
+        return _text_messages(body, last={'reply_markup': {'inline_keyboard': rows}} if rows else {})
+
+
+class MessagePerOptionCarousel(CarouselLayout):
+    """Each option as its own card message, its image, body, and buttons together.
+
+    The messages are one choice, so the surface remembers them and a pick in one ends them all.
+    """
+
+    @typing.override
+    def fits(self, cards: list[Card]) -> bool:
+        return True
+
+    @typing.override
+    def messages(self, cards: list[Card]) -> list[OutgoingMessage]:
+        return [message for card in cards for message in card_messages(card, scope='exclusive')]
+
+
+# Tried in order, the first that fits lays the carousel out, so a new layout is one more entry.
+CAROUSEL_LAYOUTS: tuple[CarouselLayout, ...] = (OneMessageCarousel(), MessagePerOptionCarousel())
+
+
+def carousel_messages(
+    cards: list[Card], layouts: tuple[CarouselLayout, ...] = CAROUSEL_LAYOUTS
+) -> list[OutgoingMessage]:
+    """Render a carousel with the first layout that fits it."""
+    layout = next(layout for layout in layouts if layout.fits(cards))
+    return layout.messages(cards)
+
+
+def status_keyboard(text: str) -> dict[str, typing.Any]:
+    """A keyboard of one button that only shows ``text``, such as the pick a choice ended with."""
+    return {'inline_keyboard': [[{'text': text, 'callback_data': INERT_CALLBACK_DATA}]]}
 
 
 def card_html(card: Card, *, destructive: bool = False) -> str:
@@ -233,8 +283,10 @@ def split_html(text: str, limit: int) -> list[str]:
     return parts
 
 
-def without_markup(message: OutgoingMessage) -> OutgoingMessage:
-    """The message with its HTML dropped, for text Telegram refused to parse."""
+def without_markup(message: OutgoingMessage) -> OutgoingMessage | None:
+    """The message with its HTML dropped, for text Telegram refused to parse, or None when it had none."""
+    if not message.payload.get('parse_mode'):
+        return None
     payload = {key: value for key, value in message.payload.items() if key != 'parse_mode'}
     for field in ('text', 'caption'):
         if field in payload:

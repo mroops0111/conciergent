@@ -489,7 +489,7 @@ A suggestion is the interactive primitive. Tapping one posts its prompt back to 
 
 ![Conciergent reply model. One Card, with a header, a line of text, two bullets, and a button, is shown three ways. Slack renders it as an attachment with a side bar, LINE as a Flex bubble with a header band and a full-width button, and Discord as an embed with its button underneath.](docs/assets/reply.svg)
 
-Telegram has no card container, so a card goes out as HTML text with its links and suggestions as an inline keyboard, a hero image as a captioned photo, and a carousel as one message holding every option, so the first pick ends the choice as on Discord.
+Telegram has no card container, so a card goes out as HTML text with its links and suggestions as an inline keyboard, a hero image as a captioned photo, and a carousel as one message holding every option, as on Slack. A message carries at most one image, so a carousel whose options have images goes out as one message per option, each with its image, body, and buttons together. Either way a pick disables the other options' buttons and shows what was chosen, as on Slack.
 
 ## Extending
 
