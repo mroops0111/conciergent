@@ -130,10 +130,12 @@ async def test_a_token_signed_with_a_shared_secret_is_refused(signing_key: rsa.R
 async def test_a_key_must_be_endorsed_for_the_channel_of_the_activity(signing_key: rsa.RSAPrivateKey):
     authenticator = _authenticator(signing_key, endorsements=frozenset({'webchat'}))
 
-    with pytest.raises(ActivityAuthenticationError, match='not endorsed for the msteams channel'):
+    with pytest.raises(ActivityAuthenticationError, match='not endorsed for the channel'):
         await _authenticate(authenticator, issue_token(signing_key))
-    with pytest.raises(ActivityAuthenticationError, match='not endorsed for the unnamed channel'):
-        await _authenticate(authenticator, issue_token(signing_key), channel_id='')
+    # The channel id is the sender's own claim, so it never reaches the message that is logged.
+    with pytest.raises(ActivityAuthenticationError) as raised:
+        await _authenticate(authenticator, issue_token(signing_key), channel_id='x\nforged log line')
+    assert 'forged' not in str(raised.value)
 
 
 class PublishedKeys:
@@ -240,6 +242,31 @@ async def test_keys_that_were_never_fetched_are_reported_unavailable(signing_key
 
     with pytest.raises(SigningKeysUnavailableError):
         await _key_source(published, Clock()).find(KEY_ID)
+
+
+async def test_an_outage_before_the_first_fetch_is_not_retried_on_every_request(signing_key: rsa.RSAPrivateKey):
+    published = PublishedKeys(_jwk(signing_key, KEY_ID))
+    published.down = True
+    requests = 0
+    original = published._handle
+
+    def counting(request: httpx.Request) -> httpx.Response:
+        nonlocal requests
+        requests += 1
+        return original(request)
+
+    clock = Clock()
+    source = OpenIdSigningKeySource(metadata_url=METADATA_URL, transport=httpx.MockTransport(counting), clock=clock)
+
+    for _ in range(3):
+        with pytest.raises(SigningKeysUnavailableError):
+            await source.find(KEY_ID)
+    assert requests == 1, 'a flood of requests during the outage costs one fetch, not one each'
+
+    # After the pause the keys are tried again, and the recovered endpoint serves them.
+    published.down = False
+    clock.now += 30
+    assert await source.find(KEY_ID) is not None
 
 
 @pytest.mark.parametrize(

@@ -25,6 +25,9 @@ _CLOCK_SKEW_SECONDS = 300
 # The early fetch is rate limited, or a flood of forged key ids would turn into a flood of requests to Microsoft.
 _KEYS_MAX_AGE_SECONDS = 86400
 _KEYS_MIN_REFRESH_SECONDS = 300
+# While no key has ever been fetched, a failed fetch is tried again after this long, and refused outright until then.
+# Otherwise every request during an outage, forged ones included, would queue up behind its own slow fetch.
+_KEYS_RETRY_SECONDS = 30
 
 # What the bot's own access token is asked for, and the authority a multi-tenant bot asks.
 _BOT_CONNECTOR_SCOPE = 'https://api.botframework.com/.default'
@@ -87,12 +90,16 @@ class OpenIdSigningKeySource(SigningKeySource):
         async with self._lock:
             if self._is_due(key_id):
                 await self._refresh()
+            if not self._keys:
+                raise SigningKeysUnavailableError('the Bot Connector signing keys could not be fetched')
             return self._keys.get(key_id)
 
     def _is_due(self, key_id: str) -> bool:
         if self._fetched_at is None:
             return True
         age = self._clock() - self._fetched_at
+        if not self._keys:
+            return age >= _KEYS_RETRY_SECONDS
         if age >= _KEYS_MAX_AGE_SECONDS:
             return True
         # An unknown key id may be a key published since the last fetch.
@@ -103,9 +110,9 @@ class OpenIdSigningKeySource(SigningKeySource):
             keys = await self._fetch()
         except (httpx.HTTPError, ValueError) as error:
             # The attempt still counts as a fetch, so an outage is not retried on every request.
+            self._fetched_at = self._clock()
             if self._keys:
                 logger.warning('Bot Connector signing keys could not be refreshed, keeping the cached ones: %s', error)
-                self._fetched_at = self._clock()
                 return
             raise SigningKeysUnavailableError('the Bot Connector signing keys could not be fetched') from error
         self._keys = keys
@@ -189,9 +196,8 @@ class BotConnectorAuthenticator(ActivityAuthenticator):
         if signing_key is None:
             raise ActivityAuthenticationError('the token is signed with an unknown key')
         if channel_id not in signing_key.endorsements:
-            raise ActivityAuthenticationError(
-                f'the signing key is not endorsed for the {channel_id or "unnamed"} channel'
-            )
+            # The channel id comes from a body nothing has vouched for yet, so it stays out of the message that is logged.
+            raise ActivityAuthenticationError('the signing key is not endorsed for the channel of the activity')
         try:
             claims = jwt.decode(
                 token,
