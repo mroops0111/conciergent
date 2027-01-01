@@ -36,6 +36,17 @@ surface:
     # group_chats: # opt-in group chats, only when no MCP server needs a per-user authorization
     #   enabled: false
     #   reply_trigger: mention # mention answers only messages that mention the bot, every_message answers all
+  teams:
+    enabled: false
+    # app_id: ${TEAMS_APP_ID} # the bot's Microsoft Entra application (client) id
+    # app_password: ${TEAMS_APP_PASSWORD} # one of that app registration's client secrets
+    # tenant_id: ${TEAMS_TENANT_ID:-} # a single-tenant bot's tenant, which also limits the bot to it
+    # service_url: https://smba.trafficmanager.net/teams/ # where pushes are sent, change it for a sovereign cloud
+    # brand_color: '#586af2' # Teams draws cards in its own theme, so this only tints charts
+    # api_timeout_seconds: 30
+    # group_chats: # opt-in group chats and channels, only when no MCP server needs a per-user authorization
+    #   enabled: false
+    #   reply_trigger: mention # mention answers only messages that mention the bot, every_message answers all
   line:
     enabled: false
     # channel_secret: ${LINE_CHANNEL_SECRET}

@@ -5,6 +5,7 @@ class ChatSurface(enum.StrEnum):
     """A supported chat surface."""
 
     slack = 'slack'
+    teams = 'teams'
     line = 'line'
     discord = 'discord'
 

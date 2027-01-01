@@ -30,6 +30,13 @@ slack:
     processing: "⏳ 處理中：{label}"
     selected: "✓ 已選擇：{label}"
 
+teams:
+  oauth:
+    header: 授權
+    body: 請點下方按鈕完成授權，授權完成後再回到這個聊天繼續。
+    welcome_body: 歡迎！請點下方按鈕完成授權，授權後即可開始對話。
+    button: 授權
+
 # Browser page shown when an in-chat OAuth authorization returns.
 callback:
   completed:

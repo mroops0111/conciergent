@@ -97,6 +97,21 @@ Create the app from [`examples/manifest-slack.yml`](examples/manifest-slack.yml)
 </details>
 
 <details>
+<summary><b>Microsoft Teams</b></summary>
+
+In the [Azure portal](https://portal.azure.com/):
+
+1. Create an **Azure Bot** resource. Copy its **Microsoft App ID** into `TEAMS_APP_ID`, and for a single-tenant bot its **App Tenant ID** into `TEAMS_TENANT_ID`.
+2. Under the bot's app registration, add a **client secret** and copy its value into `TEAMS_APP_PASSWORD`.
+3. Set the bot's messaging endpoint, and add the **Microsoft Teams** channel:
+   - Messaging endpoint: `https://{your-public-url}/teams/messages`
+4. Put the app ID in both `id` and `botId` of [`examples/teams-app/manifest.json`](examples/teams-app/manifest.json), zip it with a 192px `color.png` and a 32px `outline.png`, and upload the zip in Teams under **Apps → Manage your apps → Upload an app**.
+
+Every request to the endpoint must carry a token the Bot Connector signed for your app ID, so a forged one is rejected. With `tenant_id` set, the bot also ignores chats from any other tenant. Installing the bot in a chat of your own greets you and runs any pending authorization, the same as a LINE follow. A card goes out as an Adaptive Card, which Teams draws in its own light or dark theme.
+
+</details>
+
+<details>
 <summary><b>LINE</b></summary>
 
 In the [LINE Developers console](https://developers.line.biz/console/):
@@ -146,7 +161,7 @@ cp examples/openapi-chat.yml manifest.yml
 docker compose up
 ```
 
-Secrets stay in the environment. `manifest.yml` reads the Slack, LINE, Discord, and provider credentials through `${...}`, so nothing sensitive is committed. The app serves on port 8000, so put your tunnel in front of it and set `server.url` to the tunnel URL.
+Secrets stay in the environment. `manifest.yml` reads the Slack, Teams, LINE, Discord, and provider credentials through `${...}`, so nothing sensitive is committed. The app serves on port 8000, so put your tunnel in front of it and set `server.url` to the tunnel URL.
 
 Each release also publishes the app image to `ghcr.io/mroops0111/conciergent` for linux/amd64 and linux/arm64, tagged with the version and `latest`, with the `gateway` extra included. To use it from your own compose file, replace `build: .` in the `app` service with `image: ghcr.io/mroops0111/conciergent:<version>`, and keep `manifest.yml` mounted at `/home/app/manifest.yml`.
 
@@ -193,6 +208,10 @@ The shipped default is `openai:gpt-6-luna`. Any model the provider offers works,
 | `surface.slack.bot_token` | *(empty)* | Single-workspace bot token. |
 | `surface.slack.client_id` · `client_secret` | *(empty)* | Set both for the multi-workspace install flow. |
 | `surface.slack.brand_color` · `destructive_color` | `#586af2` · `#DC3545` | Card accent colors. |
+| `surface.teams.enabled` | `false` | Turn the Microsoft Teams surface on. |
+| `surface.teams.app_id` · `app_password` | *(required if enabled)* | The bot's Microsoft Entra application ID and one of its client secrets. |
+| `surface.teams.tenant_id` | *(empty)* | The tenant of a single-tenant bot, which also limits the bot to chats from that tenant. Empty for a multi-tenant bot. |
+| `surface.teams.service_url` | `https://smba.trafficmanager.net/teams/` | The Bot Connector endpoint [pushes](#pushes) are sent through. Only a sovereign cloud needs another. |
 | `surface.line.enabled` | `false` | Turn the LINE surface on. |
 | `surface.line.channel_secret` · `channel_access_token` | *(required if enabled)* | LINE Messaging API credentials. |
 | `surface.discord.enabled` | `false` | Turn the Discord surface on. |
@@ -286,6 +305,15 @@ Each platform needs a little more setup before the bot can read a group.
 </details>
 
 <details>
+<summary><b>Microsoft Teams</b></summary>
+
+- **Mention Mode**: needs no extra setup beyond the `groupChat` and `team` scopes in the app manifest. Add the bot to a group chat or a team, and Teams delivers every message that mentions it.
+- **Every-Message Mode**: Teams delivers unmentioned messages only to an app with the resource-specific consent permissions `ChatMessage.Read.Chat` and `ChannelMessage.Read.Group` in its manifest. Without them the bot answers mentions only.
+- **Channels**: the bot replies in the thread it was mentioned in, and every thread of a channel shares the channel's one conversation.
+
+</details>
+
+<details>
 <summary><b>Discord</b></summary>
 
 - **Mention Mode**: needs no extra setup. Discord delivers a server message's content to a bot it mentions, even without the message-content intent.
@@ -295,7 +323,7 @@ Each platform needs a little more setup before the bot can read a group.
 
 ### Pushes
 
-The agent can also speak first. A push is a prompt that `conciergent push` runs with no incoming message, sending the agent's reply into a chat, such as a daily digest or a reminder drawn from your tools. Pushing is LINE only for now.
+The agent can also speak first. A push is a prompt that `conciergent push` runs with no incoming message, sending the agent's reply into a chat, such as a daily digest or a reminder drawn from your tools. Pushing works on LINE and Microsoft Teams.
 
 conciergent has no scheduler of its own. When and how often a push runs is up to whatever runs the command, such as cron, a Kubernetes CronJob, or Cloud Scheduler, so timing, retries, and run history come from a tool built for them.
 
@@ -306,6 +334,7 @@ pushes:
     target:
       surface: line
       # A LINE user (U...), group (C...), or room (R...) id.
+      # On Teams, a conversation id, a chat with the bot (a:...) or a group chat or channel (19:...).
       to: ${LINE_NOTIFY_TARGET}
     allow_skip: true
     failure_message: The reminder could not read its data today, please check the server.
@@ -424,6 +453,7 @@ spec:
 - **Destructive Tools**: nobody can confirm one, so they are left out of the turn unless `allow_destructive` is on.
 - **Failures**: a turn that fails, including one whose tools are unreachable, is logged, and pushes `failure_message` when set.
 - **Push Quota**: every reply is a LINE push message, and a push to a group counts once per member against the monthly message quota. Use `allow_skip` for prompts that often have nothing to say.
+- **Teams Targets**: the bot must already be installed in the chat it pushes to. A channel's id is in its **Get link to channel** URL, a push there starts a new post, and adding `;messageid=<id>` replies inside an existing thread. The id of a chat with the bot is logged when that person installs it.
 
 </details>
 
