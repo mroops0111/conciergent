@@ -1,7 +1,6 @@
 from conciergent import i18n
 from conciergent.reply import Card, Carousel, Section, Suggestion
 from conciergent.runtime import PendingApproval
-from conciergent.surfaces.telegram import render
 from tests.surfaces.telegram.conftest import TelegramHarness, callback_update, message_update
 
 
@@ -59,15 +58,19 @@ async def test_a_confirmation_tap_drops_the_cards_buttons(harness: TelegramHarne
     assert [call.payload for call in harness.sent('editMessageReplyMarkup')] == [{'chat_id': '42', 'message_id': 55}]
 
 
-async def test_a_carousel_sends_each_option_as_its_own_card(harness: TelegramHarness):
+async def test_a_carousel_pick_takes_every_options_buttons_away(harness: TelegramHarness):
     harness.agent.output = Carousel(options=[_card('First'), _card('Second')], fallback=_card('Neither'))
-
     await harness.post(message_update())
+    assert len(harness.sent()) == 1
+    buttons = _buttons(harness)
+    assert len(buttons) == 3
+    harness.agent.output = None
 
-    sent = harness.sent()
-    assert len(sent) == 3
-    scopes = {render.parse_suggestion_callback(button['callback_data']) or ('none', '') for button in _buttons(harness)}
-    assert {scope for scope, _ in scopes} == {'exclusive'}
+    await harness.post(callback_update(buttons[1]['callback_data'], message_id=70))
+
+    assert harness.agent.inputs[-1] == 'Second'
+    # Every option sits in the one tapped message, so removing its keyboard ends the whole choice.
+    assert [call.payload for call in harness.sent('editMessageReplyMarkup')] == [{'chat_id': '42', 'message_id': 70}]
 
 
 async def test_a_foreign_callback_is_answered_silently(harness: TelegramHarness):

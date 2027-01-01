@@ -73,8 +73,9 @@ class TelegramPrivateChat(TelegramChat):
 
     @typing.override
     def is_start(self, message: dict[str, typing.Any]) -> bool:
-        # A deep link appends a payload, as in "/start ref", which still opens the chat.
-        return (message.get('text') or '').split(maxsplit=1)[:1] == [_START_COMMAND]
+        # A deep link appends a payload, as in "/start ref", and a client may name the bot, as in "/start@bot".
+        command = (message.get('text') or '').split(maxsplit=1)[:1]
+        return bool(command) and command[0].split('@', 1)[0] == _START_COMMAND
 
     @typing.override
     def turn_input(self, message: dict[str, typing.Any], *, bot: BotIdentity | None) -> str:

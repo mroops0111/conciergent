@@ -396,13 +396,14 @@ class CardReplyFormat(ReplyFormat):
     def __init__(self, shape: CardShape) -> None:
         self._shape = shape
         # One output model per platform's components, built on first use.
-        self._outputs: dict[int, type[pydantic.BaseModel]] = {}
+        self._outputs: dict[ReplyComponents, type[pydantic.BaseModel]] = {}
 
     @typing.override
     def outputs(self, components: ReplyComponents = DEFAULT_REPLY_COMPONENTS) -> list[typing.Any]:
-        output = self._outputs.get(id(components))
+        # Keyed by the components themselves, which hash by identity and stay alive as long as their entry.
+        output = self._outputs.get(components)
         if output is None:
-            output = self._outputs[id(components)] = self._shape.output_model(components)
+            output = self._outputs[components] = self._shape.output_model(components)
         return [ToolOutput(output, name=_CARD_TOOL_NAME, description=_SHAPED_DESCRIPTION)]
 
     @property

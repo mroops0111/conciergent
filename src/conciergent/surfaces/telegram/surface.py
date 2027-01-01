@@ -54,6 +54,11 @@ class TelegramApiError(Exception):
         """Whether Telegram refused the text's HTML, which the agent wrote and may have gotten wrong."""
         return self.error_code == 400 and "can't parse entities" in self.description.lower()
 
+    @property
+    def is_invalid_button_url(self) -> bool:
+        """Whether Telegram refused a link button's URL, such as one on a private address."""
+        return self.error_code == 400 and 'button_url_invalid' in self.description.lower()
+
 
 class TelegramMessenger:
     """A thin async client for the handful of Bot API calls the surface needs."""
@@ -131,15 +136,23 @@ class TelegramChatSlot:
         self._typing: asyncio.Task[None] | None = None
 
     async def send(self, message: render.OutgoingMessage) -> None:
+        """Send a message, giving up what Telegram refused in it rather than the whole message.
+
+        Each step drops one thing, the HTML, the link buttons, or the photo, so the retries always end.
+        """
         await self.stop_typing()
-        try:
-            await self.messenger.send(self.target, message)
-        except TelegramApiError as error:
-            if not error.is_unparsable_markup:
-                raise
-            # The agent's HTML did not parse, so the text goes out without formatting rather than not at all.
-            logger.warning('Telegram refused the reply markup, sending it as plain text')
-            await self.messenger.send(self.target, _without_markup(message))
+        while True:
+            try:
+                await self.messenger.send(self.target, message)
+                return
+            except TelegramApiError as error:
+                fallback = _fallback(message, error)
+                if fallback is None:
+                    raise
+                logger.warning('Telegram refused a %s (%s), sending what it accepts', message.method, error.description)
+                if fallback is _SKIP:
+                    return
+                message = fallback
 
     async def start_typing(self) -> None:
         """Show typing now, then renew it in the background until the next message goes out."""
@@ -226,10 +239,8 @@ class TelegramReplySurface(ReplySurface):
 
     @typing.override
     async def send_carousel(self, cards: list[Card]) -> None:
-        # Telegram has no card carousel, so each option goes out as its own card, one pick consuming its buttons.
-        for card in cards:
-            for message in render.card_messages(card, scope='exclusive'):
-                await self._slot.send(message)
+        for message in render.carousel_messages(cards):
+            await self._slot.send(message)
 
     @typing.override
     async def acknowledge_silently(self) -> None:
@@ -294,9 +305,18 @@ class TelegramOAuthBridge(StatefulOAuthBridge):
             await self._slot.send(message)
 
 
-def _without_markup(message: render.OutgoingMessage) -> render.OutgoingMessage:
-    payload = {key: value for key, value in message.payload.items() if key != 'parse_mode'}
-    for field in ('text', 'caption'):
-        if field in payload:
-            payload[field] = render.plain_text(payload[field])
-    return render.OutgoingMessage(message.method, payload)
+# Returned by _fallback when the refused message carried nothing worth sending without what Telegram refused.
+_SKIP = render.OutgoingMessage('sendMessage', {})
+
+
+def _fallback(message: render.OutgoingMessage, error: TelegramApiError) -> render.OutgoingMessage | None:
+    """What to send instead of a message Telegram refused, ``_SKIP`` for nothing, or None to let the error stand."""
+    if error.is_unparsable_markup and message.payload.get('parse_mode'):
+        # The agent's HTML did not parse, so the text goes out without formatting rather than not at all.
+        return render.without_markup(message)
+    if error.is_invalid_button_url:
+        return render.without_url_buttons(message)
+    if message.method in ('sendPhoto', 'sendMediaGroup') and error.error_code == 400:
+        # Telegram could not fetch or read the image, so a card still goes out, as the other platforms show a broken one.
+        return render.without_photo(message) or _SKIP
+    return None

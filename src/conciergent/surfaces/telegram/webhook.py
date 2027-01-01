@@ -73,6 +73,8 @@ def build_router(
     @router.post(WEBHOOK_PATH, dependencies=[fastapi.Depends(verified)])
     async def updates(request: fastapi.Request, background: fastapi.BackgroundTasks) -> dict[str, typing.Any]:
         update = await request.json()
+        if not isinstance(update, dict):
+            return {}
         update_id = update.get('update_id')
         # Telegram redelivers an update it saw no 200 for, under the same id.
         if update_id is not None and await message_store.dedupe(

@@ -1,3 +1,5 @@
+import re
+
 import pydantic
 import pytest
 
@@ -141,11 +143,155 @@ def test_long_text_splits_at_line_breaks_and_only_the_first_part_replies():
     messages = render.text_messages(text, reply_to_message_id=7)
 
     assert len(messages) == 2
-    assert all(len(message.payload['text']) <= render.MESSAGE_MAX for message in messages)
+    assert all(render.visible_length(message.payload['text']) <= render.MESSAGE_MAX for message in messages)
     assert messages[0].payload['reply_parameters']['message_id'] == 7
     assert 'reply_parameters' not in messages[1].payload
     assert '\n'.join(message.payload['text'] for message in messages) == text
 
 
-def test_plain_text_drops_tags_and_entities():
+def _balanced(part: str) -> bool:
+    """Whether every Telegram tag opened in the part is closed in it, in order."""
+    stack: list[str] = []
+    for match in re.finditer(r'<(/?)([a-z-]+)[^>]*>', part):
+        closing, name = match.groups()
+        if not closing:
+            stack.append(name)
+        elif not stack or stack.pop() != name:
+            return False
+    return not stack
+
+
+def test_a_tag_spanning_the_cut_is_closed_and_reopened_around_it():
+    code = '\n'.join(f'line {index}' for index in range(40))
+    text = f'intro\n<pre><code class="language-python">{code}</code></pre>\nafter'
+
+    parts = render.split_html(text, 100)
+
+    assert len(parts) > 2
+    assert all(_balanced(part) for part in parts)
+    assert all(render.visible_length(part) <= 100 for part in parts)
+    assert all(part.count('<pre>') == 1 for part in parts[1:-1])
+    assert parts[1].startswith('<pre><code class="language-python">')
+    # Only the line breaks at the cuts are gone, so the text reads the same.
+    assert ''.join(render.plain_text(part) for part in parts).replace('\n', '') == render.plain_text(text).replace(
+        '\n', ''
+    )
+
+
+def test_a_hard_cut_never_splits_a_tag_or_an_entity():
+    text = '<b>' + 'a&amp;b ' * 40 + '</b>'
+
+    parts = render.split_html(text, 50)
+
+    assert all(_balanced(part) for part in parts)
+    # Once whole entities are taken out, no stray & of a broken one is left in any part.
+    assert all('&' not in re.sub(r'&[a-z]+;', '', part) for part in parts)
+    assert all(re.sub(r'</?b>', '', part).count('<') == 0 for part in parts)
+    assert ''.join(render.plain_text(part) for part in parts) == render.plain_text(text)
+
+
+def test_length_is_counted_in_utf16_units_as_telegram_counts_it():
+    text = '😀' * 3000
+
+    parts = render.split_html(text, render.MESSAGE_MAX)
+
+    assert render.visible_length(text) == 6000
+    assert [render.visible_length(part) for part in parts] == [4096, 1904]
+
+
+def test_tags_do_not_count_toward_the_length():
+    assert render.visible_length('<b>ab</b> &amp; <a href="https://x">c</a>') == 6
+
+
+def test_the_plain_text_fallback_keeps_a_bare_angle_bracket():
     assert render.plain_text('<b>a</b> &amp; <i>b') == 'a & b'
+    assert render.plain_text('qty < 10 and price > 5') == 'qty < 10 and price > 5'
+
+
+def test_a_card_too_long_for_one_message_splits_with_the_keyboard_on_the_last_part():
+    card = Card(
+        header='Long',
+        sections=[Section(title=f'Part {index}', bullets=['z' * 100] * 10) for index in range(6)],
+        suggestions=[Suggestion(label='More', prompt='More')],
+    )
+
+    messages = render.card_messages(card)
+
+    assert len(messages) == 2
+    assert all(_balanced(message.payload['text']) for message in messages)
+    assert 'reply_markup' not in messages[0].payload
+    assert 'reply_markup' in messages[1].payload
+
+
+def test_a_carousel_is_one_message_whose_first_pick_takes_every_option():
+    options = [
+        Card(
+            header=f'Option {index}',
+            sections=[Section(text='t')],
+            suggestions=[Suggestion(label=f'Use {index}', prompt=f'Use {index}')],
+        )
+        for index in range(3)
+    ]
+
+    [message] = render.carousel_messages(options)
+
+    assert message.method == 'sendMessage'
+    assert all(f'<b>Option {index}</b>' in message.payload['text'] for index in range(3))
+    rows = message.payload['reply_markup']['inline_keyboard']
+    assert [render.parse_suggestion_callback(row[0]['callback_data']) for row in rows] == [
+        ('exclusive', f'Use {index}') for index in range(3)
+    ]
+
+
+def test_a_carousels_images_go_out_first_as_an_album():
+    def option(index: int, image: bool) -> Card:
+        url = f'https://example.com/{index}.png' if image else None
+        return Card(header=f'O{index}', hero_image_url=url, sections=[Section(text='t')])
+
+    album, options = render.carousel_messages([option(0, True), option(1, False), option(2, True)])
+    single, _ = render.carousel_messages([option(0, True), option(1, False)])
+
+    assert album.method == 'sendMediaGroup'
+    assert [item['media'] for item in album.payload['media']] == [
+        'https://example.com/0.png',
+        'https://example.com/2.png',
+    ]
+    assert options.method == 'sendMessage'
+    assert single == render.OutgoingMessage('sendPhoto', {'photo': 'https://example.com/0.png', 'caption': 'O0'})
+
+
+def test_a_refused_link_button_is_written_into_the_text():
+    card = Card(
+        header='Authorize',
+        sections=[Section(text='Tap below')],
+        links=[Link(label='Sign in', url='http://localhost:8000/auth?a=1&b=2')],
+        suggestions=[Suggestion(label='Later', prompt='Later')],
+    )
+    [message] = render.card_messages(card)
+
+    fallback = render.without_url_buttons(message)
+
+    assert fallback is not None
+    assert fallback.payload['text'].endswith('Sign in: http://localhost:8000/auth?a=1&amp;b=2')
+    assert fallback.payload['reply_markup']['inline_keyboard'] == [
+        [message.payload['reply_markup']['inline_keyboard'][1][0]]
+    ]
+    assert render.without_url_buttons(render.text_messages('no links')[0]) is None
+
+
+def test_a_refused_photo_leaves_its_caption_and_keyboard_or_nothing():
+    card = Card(
+        header='Chart',
+        hero_image_url='https://example.com/c.png',
+        sections=[Section(text='t')],
+        suggestions=[Suggestion(label='More', prompt='More')],
+    )
+    [photo] = render.card_messages(card)
+
+    fallback = render.without_photo(photo)
+
+    assert fallback is not None
+    assert fallback.method == 'sendMessage'
+    assert fallback.payload['text'] == photo.payload['caption']
+    assert fallback.payload['reply_markup'] == photo.payload['reply_markup']
+    assert render.without_photo(render.OutgoingMessage('sendPhoto', {'photo': 'https://example.com/c.png'})) is None

@@ -1,7 +1,8 @@
 from conciergent import i18n
 from conciergent.i18n.lang import Lang
+from conciergent.reply import Card, Link, Section
 from conciergent.surfaces.telegram.surface import TelegramApiError
-from tests.surfaces.telegram.conftest import TelegramHarness, message_update, user
+from tests.surfaces.telegram.conftest import SECRET, TelegramHarness, message_update, user
 
 
 async def test_a_text_message_runs_a_turn_and_replies_as_html(harness: TelegramHarness):
@@ -74,6 +75,57 @@ async def test_html_telegram_refuses_goes_out_as_plain_text(harness: TelegramHar
 
 async def test_any_other_refusal_fails_the_turn_without_a_resend(harness: TelegramHarness):
     harness.send_failures.append(TelegramApiError('sendMessage', 403, 'Forbidden: bot was blocked by the user'))
+
+    await harness.post(message_update())
+
+    assert harness.sent() == []
+
+
+async def test_start_naming_the_bot_still_greets(harness: TelegramHarness):
+    await harness.post(message_update('/start@ConciergeBot'))
+
+    assert harness.agent.inputs == []
+    assert harness.agent.bootstrapped == ['telegram:42']
+
+
+async def test_a_body_that_is_not_an_update_is_ignored(harness: TelegramHarness):
+    response = await harness.client.post(
+        '/telegram/webhook', json=[], headers={'X-Telegram-Bot-Api-Secret-Token': SECRET}
+    )
+
+    assert response.status_code == 200
+    assert harness.agent.inputs == []
+
+
+async def test_a_card_whose_photo_telegram_refuses_still_arrives_without_it(harness: TelegramHarness):
+    harness.agent.output = Card(header='Chart', hero_image_url='https://private/c.png', sections=[Section(text='t')])
+    harness.send_failures.append(
+        TelegramApiError('sendPhoto', 400, 'Bad Request: wrong file identifier/HTTP URL specified')
+    )
+
+    await harness.post(message_update())
+
+    [card] = harness.sent()
+    assert card.method == 'sendMessage'
+    assert card.payload['text'].startswith('<b>Chart</b>')
+
+
+async def test_a_link_telegram_refuses_as_a_button_arrives_as_text(harness: TelegramHarness):
+    harness.agent.output = Card(
+        header='Open', sections=[Section(text='t')], links=[Link(label='Dashboard', url='http://10.0.0.5/d')]
+    )
+    harness.send_failures.append(TelegramApiError('sendMessage', 400, 'Bad Request: BUTTON_URL_INVALID'))
+
+    await harness.post(message_update())
+
+    [card] = harness.sent()
+    assert card.payload['text'].endswith('Dashboard: http://10.0.0.5/d')
+    assert 'reply_markup' not in card.payload
+
+
+async def test_a_photo_refused_for_another_reason_fails_the_turn(harness: TelegramHarness):
+    harness.agent.output = Card(header='Chart', hero_image_url='https://x/c.png', sections=[Section(text='t')])
+    harness.send_failures.append(TelegramApiError('sendPhoto', 403, 'Forbidden: bot was blocked by the user'))
 
     await harness.post(message_update())
 

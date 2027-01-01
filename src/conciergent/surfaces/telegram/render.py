@@ -30,13 +30,25 @@ SUGGESTION_CALLBACK_PREFIX = 'sg'
 Scope = typing.Literal['exclusive', 'open']
 
 # Telegram caps a message's text at 4096 characters, a photo caption at 1024, and callback_data at 64 bytes.
+# It counts the text left once the HTML is parsed, in UTF-16 code units, so an emoji counts twice.
 MESSAGE_MAX = 4096
 CAPTION_MAX = 1024
 CALLBACK_DATA_MAX = 64
 
 _SCOPE_CODES: dict[Scope, str] = {'exclusive': 'e', 'open': 'o'}
 _SCOPES_BY_CODE: dict[str, Scope] = {code: scope for scope, code in _SCOPE_CODES.items()}
-_TAG = re.compile(r'<[^>]+>')
+# The tags Telegram's HTML parse mode knows, the only ones the splitter and the plain-text fallback treat as tags.
+# Any other < or > is text, which is what Telegram refuses when the agent forgets to escape it.
+_TELEGRAM_TAG = re.compile(
+    r'</?(?:b|strong|i|em|u|ins|s|strike|del|code|pre|a|span|tg-spoiler|tg-emoji|blockquote)(?:\s[^<>]*)?>',
+    re.IGNORECASE,
+)
+_TAG_NAME = re.compile(r'</?([a-z-]+)', re.IGNORECASE)
+_TOKEN = re.compile(
+    rf'(?P<tag>{_TELEGRAM_TAG.pattern})|(?P<entity>&(?:#\d+|#x[0-9a-f]+|[a-z]+);)|(?P<char>[\s\S])', re.IGNORECASE
+)
+# What sets a carousel's options apart inside its one message.
+_OPTION_SEPARATOR = '\n\n──────────\n\n'
 
 # A suggestion's button carries its prompt after a prefix such as "sg:o:", so the prompt gets what the prefix leaves.
 SUGGESTION_PROMPT_MAX_BYTES = CALLBACK_DATA_MAX - len(f'{SUGGESTION_CALLBACK_PREFIX}:o:'.encode())
@@ -60,7 +72,7 @@ REPLY_COMPONENTS = ReplyComponents(TelegramSuggestion)
 class OutgoingMessage:
     """One Bot API send, the method and its payload, before the chat it goes to is filled in."""
 
-    method: typing.Literal['sendMessage', 'sendPhoto']
+    method: typing.Literal['sendMessage', 'sendPhoto', 'sendMediaGroup']
     payload: dict[str, typing.Any]
 
 
@@ -84,40 +96,53 @@ def parse_suggestion_callback(data: str) -> tuple[Scope, str] | None:
 
 
 def text_messages(text: str, *, reply_to_message_id: int | None = None) -> list[OutgoingMessage]:
-    """Render the agent's HTML text, split at line breaks into as many messages as Telegram's length cap needs.
+    """Render the agent's HTML text, split into as many messages as Telegram's length cap needs.
 
     Only the first part answers the member's message, so a long reply reads as one answer.
     """
-    messages: list[OutgoingMessage] = []
-    for index, chunk in enumerate(_chunks(text, MESSAGE_MAX)):
-        payload: dict[str, typing.Any] = {'text': chunk, 'parse_mode': PARSE_MODE}
-        if index == 0 and reply_to_message_id is not None:
-            payload['reply_parameters'] = reply_parameters(reply_to_message_id)
-        messages.append(OutgoingMessage('sendMessage', payload))
-    return messages
+    first = {'reply_parameters': reply_parameters(reply_to_message_id)} if reply_to_message_id is not None else {}
+    return _text_messages(text, first=first)
 
 
 def card_messages(card: Card, *, scope: Scope = 'open', destructive: bool = False) -> list[OutgoingMessage]:
     """Render one card to a message, its body as HTML and its links and suggestions as an inline keyboard.
 
     A card with a hero image goes out as a photo captioned with the body.
-    A body too long for a caption follows the photo as its own message, which then carries the keyboard.
+    A body too long for a caption follows the photo as its own messages, the last of which carries the keyboard.
     """
     body = card_html(card, destructive=destructive)
     keyboard = inline_keyboard(card, scope=scope, destructive=destructive)
-    markup: dict[str, typing.Any] = {'reply_markup': keyboard} if keyboard else {}
+    last: dict[str, typing.Any] = {'reply_markup': keyboard} if keyboard else {}
     if card.hero_image_url is None:
-        return [OutgoingMessage('sendMessage', {'text': body[:MESSAGE_MAX], 'parse_mode': PARSE_MODE, **markup})]
-    if len(body) <= CAPTION_MAX:
+        return _text_messages(body, last=last)
+    if visible_length(body) <= CAPTION_MAX:
         return [
             OutgoingMessage(
-                'sendPhoto', {'photo': card.hero_image_url, 'caption': body, 'parse_mode': PARSE_MODE, **markup}
+                'sendPhoto', {'photo': card.hero_image_url, 'caption': body, 'parse_mode': PARSE_MODE, **last}
             )
         ]
-    return [
-        OutgoingMessage('sendPhoto', {'photo': card.hero_image_url}),
-        OutgoingMessage('sendMessage', {'text': body[:MESSAGE_MAX], 'parse_mode': PARSE_MODE, **markup}),
+    return [OutgoingMessage('sendPhoto', {'photo': card.hero_image_url}), *_text_messages(body, last=last)]
+
+
+def carousel_messages(cards: list[Card]) -> list[OutgoingMessage]:
+    """Render a carousel as one message holding every option, so the first pick takes every option's buttons away.
+
+    Telegram has no card carousel, so the options stack in one message with one keyboard, as Discord's embeds do.
+    Their images, which one message cannot carry beside its text, go out before it as an album.
+    """
+    messages: list[OutgoingMessage] = []
+    images = [card for card in cards if card.hero_image_url]
+    if len(images) == 1:
+        messages.append(OutgoingMessage('sendPhoto', {'photo': images[0].hero_image_url, 'caption': images[0].header}))
+    elif images:
+        media = [{'type': 'photo', 'media': card.hero_image_url, 'caption': card.header} for card in images]
+        messages.append(OutgoingMessage('sendMediaGroup', {'media': media}))
+    rows = [
+        row for card in cards for row in (inline_keyboard(card, scope='exclusive') or {}).get('inline_keyboard', [])
     ]
+    body = _OPTION_SEPARATOR.join(card_html(card) for card in cards)
+    messages.extend(_text_messages(body, last={'reply_markup': {'inline_keyboard': rows}} if rows else {}))
+    return messages
 
 
 def card_html(card: Card, *, destructive: bool = False) -> str:
@@ -156,8 +181,99 @@ def reply_parameters(message_id: int) -> dict[str, typing.Any]:
 
 
 def plain_text(text: str) -> str:
-    """Drop the HTML tags and entities from text Telegram refused to parse, so it can go out unformatted."""
-    return html.unescape(_TAG.sub('', text))
+    """Drop Telegram's HTML tags and decode the entities of text Telegram refused to parse, so it goes out as is.
+
+    Only Telegram's own tags are dropped, so a bare < or > the agent forgot to escape stays in the text.
+    """
+    return html.unescape(_TELEGRAM_TAG.sub('', text))
+
+
+def visible_length(text: str) -> int:
+    """The length Telegram holds HTML text to, its text once parsed, in UTF-16 code units."""
+    return sum(units for kind, _, units in _tokens(text) if kind != 'tag')
+
+
+def split_html(text: str, limit: int) -> list[str]:
+    """Split HTML text into parts whose visible length fits ``limit``, each part valid HTML on its own.
+
+    A part ends at its last line break when it has one, or where the limit falls.
+    A tag still open at the cut is closed there and opened again at the start of the next part,
+    so a code block or a bold run that spans the cut keeps its formatting on both sides.
+    """
+    parts: list[str] = []
+    current: list[tuple[str, str, int]] = []
+    size = 0
+    open_tags: list[tuple[str, str]] = []
+    # Where the part can end, the index of its last line break with the tags open there.
+    line_break: tuple[int, tuple[tuple[str, str], ...]] | None = None
+    for token in _tokens(text):
+        kind, raw, units = token
+        if kind == 'tag':
+            _track(open_tags, raw)
+            current.append(token)
+            continue
+        if size + units > limit and size:
+            index, open_at = (len(current), tuple(open_tags))
+            # A part ending at its line break must still hold some text, or Telegram refuses it as empty.
+            if line_break is not None and any(units for _, _, units in current[: line_break[0]]):
+                index, open_at = line_break
+            head, tail = current[:index], current[index:]
+            if tail and tail[0][1] == '\n':
+                tail = tail[1:]
+            parts.append(''.join(raw for _, raw, _ in head) + ''.join(f'</{name}>' for name, _ in reversed(open_at)))
+            current = [('tag', opening, 0) for _, opening in open_at] + tail
+            size = sum(units for _, _, units in tail)
+            line_break = None
+        current.append(token)
+        size += units
+        if raw == '\n':
+            line_break = (len(current) - 1, tuple(open_tags))
+    if current or not parts:
+        parts.append(''.join(raw for _, raw, _ in current))
+    return parts
+
+
+def without_markup(message: OutgoingMessage) -> OutgoingMessage:
+    """The message with its HTML dropped, for text Telegram refused to parse."""
+    payload = {key: value for key, value in message.payload.items() if key != 'parse_mode'}
+    for field in ('text', 'caption'):
+        if field in payload:
+            payload[field] = plain_text(payload[field])
+    return OutgoingMessage(message.method, payload)
+
+
+def without_url_buttons(message: OutgoingMessage) -> OutgoingMessage | None:
+    """The message with its link buttons written into its text instead, or None when it has none.
+
+    Telegram refuses a button whose URL it cannot open, such as a private address, and with it the whole message.
+    """
+    rows = (message.payload.get('reply_markup') or {}).get('inline_keyboard') or []
+    links = [button for row in rows for button in row if 'url' in button]
+    if not links:
+        return None
+    payload = dict(message.payload)
+    kept = [[button for button in row if 'url' not in button] for row in rows]
+    kept = [row for row in kept if row]
+    if kept:
+        payload['reply_markup'] = {'inline_keyboard': kept}
+    else:
+        payload.pop('reply_markup')
+    field = 'caption' if 'caption' in payload else 'text'
+    escape = _escape if payload.get('parse_mode') else str
+    lines = '\n'.join(f'{escape(button["text"])}: {escape(button["url"])}' for button in links)
+    payload[field] = f'{payload.get(field, "")}\n\n{lines}'.lstrip('\n')
+    return OutgoingMessage(message.method, payload)
+
+
+def without_photo(message: OutgoingMessage) -> OutgoingMessage | None:
+    """A card's photo as a plain message of its caption and keyboard, or None when the photo carried only an image.
+
+    Telegram refuses a photo it cannot fetch or read, and with it the card the photo was captioning.
+    """
+    if message.method != 'sendPhoto' or not message.payload.get('parse_mode'):
+        return None
+    payload = {key: value for key, value in message.payload.items() if key not in ('photo', 'caption')}
+    return OutgoingMessage('sendMessage', {'text': message.payload.get('caption', ''), **payload})
 
 
 def _section_html(section: Section) -> str:
@@ -179,15 +295,41 @@ def _escape(text: str) -> str:
     return html.escape(text, quote=False)
 
 
-def _chunks(text: str, limit: int) -> list[str]:
-    # Break at the last line break before the cap, or hard at the cap when a single line is longer.
-    chunks: list[str] = []
-    while len(text) > limit:
-        cut = text.rfind('\n', 0, limit)
-        if cut <= 0:
-            cut = limit
-        chunks.append(text[:cut])
-        text = text[cut:].lstrip('\n')
-    if text or not chunks:
-        chunks.append(text)
-    return chunks
+def _text_messages(
+    text: str, *, first: dict[str, typing.Any] | None = None, last: dict[str, typing.Any] | None = None
+) -> list[OutgoingMessage]:
+    # The first part may answer a message, the last carries the keyboard, so a reply reads and acts as one.
+    parts = split_html(text, MESSAGE_MAX)
+    messages: list[OutgoingMessage] = []
+    for index, part in enumerate(parts):
+        payload: dict[str, typing.Any] = {'text': part, 'parse_mode': PARSE_MODE}
+        if index == 0:
+            payload |= first or {}
+        if index == len(parts) - 1:
+            payload |= last or {}
+        messages.append(OutgoingMessage('sendMessage', payload))
+    return messages
+
+
+def _tokens(text: str) -> typing.Iterator[tuple[str, str, int]]:
+    # Each token is a tag, an entity, or one character, with the UTF-16 units it shows as, a tag showing as none.
+    for match in _TOKEN.finditer(text):
+        kind = typing.cast(str, match.lastgroup)
+        raw = match.group()
+        shown = '' if kind == 'tag' else html.unescape(raw) if kind == 'entity' else raw
+        yield kind, raw, len(shown.encode('utf-16-le')) // 2
+
+
+def _track(open_tags: list[tuple[str, str]], tag: str) -> None:
+    # Keep the tags open at this point, closing the innermost one a closing tag names.
+    name_match = _TAG_NAME.match(tag)
+    if name_match is None:
+        return
+    name = name_match.group(1).lower()
+    if not tag.startswith('</'):
+        open_tags.append((name, tag))
+        return
+    for index in range(len(open_tags) - 1, -1, -1):
+        if open_tags[index][0] == name:
+            del open_tags[index:]
+            return

@@ -122,3 +122,15 @@ def test_a_shaped_card_assembles_from_the_platforms_components():
     # The same shape on a platform that narrows nothing assembles as before.
     (plain_output,) = reply_format.outputs()
     assert isinstance(reply_format.to_reply(plain_output.output.model_validate(output)), Card)
+
+
+def test_a_shaped_card_builds_one_output_model_per_platform():
+    reply_format = CardReplyFormat(CardShape.model_validate(card_shape()))
+    components = ReplyComponents(ShortLabel)
+
+    (first,) = reply_format.outputs(components)
+    (again,) = reply_format.outputs(components)
+    (other,) = reply_format.outputs(ReplyComponents(ShortLabel))
+
+    assert first.output is again.output
+    assert other.output is not first.output
