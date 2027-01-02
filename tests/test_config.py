@@ -9,6 +9,7 @@ from conciergent.config import GatewaySpec, ServerSettings, build_app_config
 from conciergent.defaults import DEFAULTS
 from conciergent.group_chat import GroupChatPolicy
 from conciergent.manifest import yaml_layer
+from conciergent.surfaces.telegram.app import Telegram
 from tests.conftest import card_shape
 
 
@@ -222,6 +223,41 @@ def test_gateway_spec_exposure_shorthand_and_server_config():
     }
 
 
+@pytest.mark.parametrize(
+    ('telegram', 'message'),
+    [
+        ({'bot_token': '1:t', 'webhook_secret': ''}, 'bot_token and webhook_secret are required'),
+        ({'bot_token': '', 'webhook_secret': 's'}, 'bot_token and webhook_secret are required'),
+        ({'bot_token': '1:t', 'webhook_secret': 'not allowed!'}, 'String should match pattern'),
+    ],
+)
+def test_an_enabled_telegram_needs_its_token_and_a_well_formed_secret(telegram: dict[str, str], message: str):
+    with pytest.raises(ValueError, match=message):
+        build_app_config({'store': _STORE, 'surface': {'telegram': {'enabled': True, **telegram}}})
+
+
+def test_telegram_builds_its_surface():
+    config = build_app_config(
+        {
+            **_MINIMAL_CONFIG,
+            'surface': {'telegram': {'enabled': True, 'bot_token': '1:t', 'webhook_secret': 's-1_A'}},
+        }
+    )
+
+    [surface] = config.surface.enabled_surfaces()
+
+    assert isinstance(surface, Telegram)
+    assert surface.name == 'telegram'
+
+
+def test_a_push_cannot_target_telegram_yet():
+    config = _pushes_config(_push(target={'surface': 'telegram', 'to': '42'}))
+    config['surface']['telegram'] = {'enabled': True, 'bot_token': '1:t', 'webhook_secret': 's'}
+
+    with pytest.raises(ValueError, match='cannot push messages yet'):
+        build_app_config(config)
+
+
 def _pushes_config(*pushes: dict[str, typing.Any], line_enabled: bool = True) -> dict[str, typing.Any]:
     return {
         **_MINIMAL_CONFIG,
@@ -267,7 +303,7 @@ def test_a_push_target_resolves_from_the_environment(
         ({'timezone': 'Asia/Nowhere'}, 'not a known IANA timezone'),
         ({'target': {'surface': 'line', 'to': ''}}, 'at least 1 character'),
         ({'target': {'surface': 'line', 'to': 'X1'}}, 'push daily-digest: .*starting with U, C, or R'),
-        ({'target': {'surface': 'teams', 'to': 'C1'}}, "Input should be 'slack', 'line' or 'discord'"),
+        ({'target': {'surface': 'teams', 'to': 'C1'}}, "Input should be 'slack', 'line', 'discord' or 'telegram'"),
         ({'alow_skip': True}, 'alow_skip\n  Extra inputs are not permitted'),
         ({'cron': '0 21 * * *'}, 'cron\n  Extra inputs are not permitted'),
         ({'target': {'surface': 'line', 'to': 'C1', 'too': 'C2'}}, 'too\n  Extra inputs are not permitted'),

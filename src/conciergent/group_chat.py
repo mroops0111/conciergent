@@ -25,3 +25,21 @@ def without_spans(text: str, spans: collections.abc.Iterable[tuple[int, int]]) -
         text = text[:start] + text[end:]
     # Collapse the run of spaces a removed span leaves behind, keeping the message's own line breaks.
     return re.sub(r'[ \t]{2,}', ' ', text).strip()
+
+
+def utf16_span(text: str, offset: int, length: int) -> tuple[int, int]:
+    """Convert a span counted in UTF-16 code units, as LINE and Telegram count entity offsets, to code points.
+
+    An emoji outside the Basic Multilingual Plane takes two UTF-16 units but one Python character,
+    so a mention after one would otherwise land on the wrong characters.
+    """
+    return _code_point_offset(text, offset), _code_point_offset(text, offset + length)
+
+
+def _code_point_offset(text: str, utf16_offset: int) -> int:
+    units = 0
+    for position, character in enumerate(text):
+        if units >= utf16_offset:
+            return position
+        units += 2 if ord(character) > 0xFFFF else 1
+    return len(text)

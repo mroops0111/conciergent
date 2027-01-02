@@ -85,3 +85,12 @@ async def test_oauth_code_carries_the_issuer(message_store: MessageStore):
     await message_store.deliver_oauth_code('s2', 'code-2', 'https://as.example.com')
     result = await message_store.await_oauth_code('s2', timeout_seconds=0)
     assert result == AuthorizationCodeResult(code='code-2', state='s2', iss='https://as.example.com')
+
+
+async def test_a_remembered_value_is_recalled_until_it_expires(message_store: MessageStore):
+    await message_store.remember('surface:key', '[1, 2]', ttl_seconds=60)
+
+    assert await message_store.recall('surface:key') == '[1, 2]'
+    # A read leaves it in place.
+    assert await message_store.recall('surface:key') == '[1, 2]'
+    assert await message_store.recall('surface:other') is None

@@ -16,6 +16,7 @@ from conciergent.surfaces.base import PushSurface, Surface
 from conciergent.surfaces.discord.app import Discord
 from conciergent.surfaces.line.app import Line
 from conciergent.surfaces.slack.app import Slack
+from conciergent.surfaces.telegram.app import Telegram
 
 
 _logger = logging.getLogger(__name__)
@@ -193,12 +194,44 @@ class DiscordSettings(ChatSurfaceSettings):
         )
 
 
+class TelegramSettings(ChatSurfaceSettings):
+    """Telegram bot credentials, created once by talking to @BotFather.
+
+    The webhook secret is this app's own choice, registered with the webhook so a forged update is rejected.
+    """
+
+    surface_class = Telegram
+
+    bot_token: str = ''
+    webhook_secret: typing.Annotated[str, pydantic.Field(pattern=r'^[A-Za-z0-9_-]{0,256}$')] = ''
+    register_webhook: bool = True
+
+    @pydantic.model_validator(mode='after')
+    def _require_credentials_when_enabled(self) -> typing.Self:
+        # An empty secret would let anyone who finds the webhook URL forge updates, so an enabled surface must set one.
+        if self.enabled and not (self.bot_token and self.webhook_secret):
+            raise ValueError('surface.telegram bot_token and webhook_secret are required when telegram is enabled')
+        return self
+
+    @typing.override
+    def build(self) -> Surface:
+        return Telegram(
+            bot_token=self.bot_token,
+            webhook_secret=self.webhook_secret,
+            register_webhook=self.register_webhook,
+            brand_color=self.brand_color,
+            api_timeout_seconds=self.api_timeout_seconds,
+            group_chat_policy=self.group_chats.policy(),
+        )
+
+
 class SurfaceSettings(pydantic.BaseModel):
     """The chat surfaces, each turned on by its own ``enabled`` flag, and each field named for its ``ChatSurface``."""
 
     slack: SlackSettings
     line: LineSettings
     discord: DiscordSettings
+    telegram: TelegramSettings
 
     def all_settings(self) -> list[ChatSurfaceSettings]:
         return [self.settings_for(surface) for surface in ChatSurface]

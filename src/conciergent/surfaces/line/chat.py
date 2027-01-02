@@ -3,7 +3,7 @@ import dataclasses
 import typing
 
 from conciergent.chat_context import ChatContext, DirectChatContext, GroupChatContext
-from conciergent.group_chat import GroupChatPolicy, ReplyTrigger, without_spans
+from conciergent.group_chat import GroupChatPolicy, ReplyTrigger, utf16_span, without_spans
 from conciergent.identity import ChatSurface, make_principal
 from conciergent.surfaces.line import render
 from conciergent.surfaces.line.surface import LineMessenger
@@ -140,7 +140,7 @@ class LineGroupChat(LineChat):
         # Only a message that mentions the bot is for it, and the mention itself is removed.
         mentionees = (message.get('mention') or {}).get('mentionees') or []
         spans = [
-            _code_point_span(text, mentionee.get('index', 0), mentionee.get('length', 0))
+            utf16_span(text, mentionee.get('index', 0), mentionee.get('length', 0))
             for mentionee in mentionees
             if mentionee.get('isSelf')
         ]
@@ -177,17 +177,3 @@ def line_chat_from_source(source: dict[str, typing.Any], group_chat_policy: Grou
     if source_type == 'room' and source.get('roomId'):
         return LineGroupChat(user_id, kind='room', chat_id=source['roomId'], reply_trigger=reply_trigger)
     return None
-
-
-def _code_point_span(text: str, index: int, length: int) -> tuple[int, int]:
-    # LINE counts mention offsets in UTF-16 code units, so an emoji before the mention shifts the Python index.
-    return _code_point_offset(text, index), _code_point_offset(text, index + length)
-
-
-def _code_point_offset(text: str, utf16_offset: int) -> int:
-    units = 0
-    for position, character in enumerate(text):
-        if units >= utf16_offset:
-            return position
-        units += 2 if ord(character) > 0xFFFF else 1
-    return len(text)

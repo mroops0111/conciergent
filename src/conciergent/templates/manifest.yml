@@ -55,6 +55,16 @@ surface:
     # group_chats: # opt-in group chats, only when no MCP server needs a per-user authorization
     #   enabled: false
     #   reply_trigger: mention # mention answers only messages that mention the bot, every_message answers all
+  telegram:
+    enabled: false
+    # bot_token: ${TELEGRAM_BOT_TOKEN} # from @BotFather
+    # webhook_secret: ${TELEGRAM_WEBHOOK_SECRET} # any 1-256 of A-Z a-z 0-9 _ -, checked on every update
+    # register_webhook: true # point the webhook at <server.url>/telegram/webhook on startup (needs public HTTPS)
+    # brand_color: '#586af2' # Telegram draws no colors, so this only tints charts
+    # api_timeout_seconds: 30
+    # group_chats: # opt-in group chats, only when no MCP server needs a per-user authorization
+    #   enabled: false
+    #   reply_trigger: mention # mention answers mentions of the bot and replies to it, every_message answers all
 
 # Message-bearing state (history, approvals, dedupe, OAuth handoff) expires on Redis,
 # while long-lived credentials (MCP and bot tokens) live in Postgres and survive restarts.
@@ -103,7 +113,7 @@ gateway:
 #   capture_content: false # also record prompts, replies, and tool arguments and results in the spans
 
 # UI text (buttons, prompts, greetings) lives in a locale catalog rather than here, so it can be translated,
-# and conciergent picks the language from each user's Slack/LINE profile.
+# and conciergent picks the language from each user's Slack/LINE/Discord/Telegram profile.
 # To rebrand text or add a language, point at a directory of {lang}.yml files whose keys override the shipped catalog.
 # See examples/locales/en.yml in the repo for a starting catalog.
 # locales_dir: ./locales
