@@ -358,37 +358,23 @@ class TelegramOAuthBridge(StatefulOAuthBridge):
             await self._slot.send(message)
 
 
-# Returned by a fallback when the refused message carried nothing worth sending without what Telegram refused.
+# Returned by _fallback when the refused message carried nothing worth sending without what Telegram refused.
 _SKIP = render.OutgoingMessage('sendMessage', {})
 
 
-class _Fallback(typing.NamedTuple):
-    """What to send instead of a message Telegram refused for one reason."""
-
-    applies: collections.abc.Callable[[render.OutgoingMessage, TelegramApiError], bool]
-    # Returns the lesser message, _SKIP for nothing, or None when the message has nothing to give up.
-    degrade: collections.abc.Callable[[render.OutgoingMessage], render.OutgoingMessage | None]
-
-
-# Tried in order, so handling another refusal is one more entry rather than another branch.
-_FALLBACKS: tuple[_Fallback, ...] = (
-    # The agent's HTML did not parse, so the text goes out without formatting rather than not at all.
-    _Fallback(lambda message, error: error.is_unparsable_markup, render.without_markup),
-    # A link button Telegram cannot open goes into the text instead.
-    _Fallback(lambda message, error: error.is_invalid_button_url, render.without_url_buttons),
-    # An image Telegram cannot fetch or read leaves the card without it, as other platforms show a broken one.
-    _Fallback(
-        lambda message, error: message.method == 'sendPhoto' and error.error_code == 400,
-        lambda message: render.without_photo(message) or _SKIP,
-    ),
-)
-
-
 def _fallback(message: render.OutgoingMessage, error: TelegramApiError) -> render.OutgoingMessage | None:
-    for fallback in _FALLBACKS:
-        if fallback.applies(message, error) and (lesser := fallback.degrade(message)) is not None:
-            return lesser
-    return None
+    """What to send instead of a message Telegram refused, ``_SKIP`` for nothing, or None to let the error stand."""
+    lesser: render.OutgoingMessage | None = None
+    if error.is_unparsable_markup:
+        # The agent's HTML did not parse, so the text goes out without formatting rather than not at all.
+        lesser = render.without_markup(message)
+    elif error.is_invalid_button_url:
+        # A link button Telegram cannot open goes into the text instead.
+        lesser = render.without_url_buttons(message)
+    elif message.method == 'sendPhoto' and error.error_code == 400:
+        # An image Telegram cannot fetch or read leaves the card without it, as other platforms show a broken one.
+        lesser = render.without_photo(message) or _SKIP
+    return lesser
 
 
 def _choice_key(chat_id: str, message_id: int) -> str:

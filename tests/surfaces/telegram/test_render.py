@@ -260,21 +260,6 @@ def test_a_carousel_with_images_sends_each_option_whole():
     )
 
 
-def test_a_carousel_takes_the_first_layout_that_fits():
-    class EveryCarousel(render.CarouselLayout):
-        def fits(self, cards: list[Card]) -> bool:
-            return True
-
-        def messages(self, cards: list[Card]) -> list[render.OutgoingMessage]:
-            return [render.OutgoingMessage('sendMessage', {'text': f'{len(cards)} options'})]
-
-    cards = [Card(header='H', sections=[Section(text='t')])]
-
-    assert render.carousel_messages(cards, layouts=(EveryCarousel(), *render.CAROUSEL_LAYOUTS)) == [
-        render.OutgoingMessage('sendMessage', {'text': '1 options'})
-    ]
-
-
 def test_a_refused_link_button_is_written_into_the_text():
     card = Card(
         header='Authorize',
